@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { FileButton, FileCard } from '../ui/FileKit';
 import { fromWire, type WireDoc } from '../data/doc';
 import { normalize, reportModelFrom } from '../lib/model';
-import { grandTotal, money } from '../lib/calc';
+import { fmt, grandTotal, money } from '../lib/calc';
 import { buildPdf, buildXlsx, saveBlob } from '../lib/report';
 import {
   createMember,
@@ -302,7 +302,7 @@ export function ReviewView({
                   <div className="hz-owner-main">
                     <span className="hz-owner-name">{row.item}</span>
                     <span className="hz-owner-meta" dir="auto">
-                      {row.desc} · {row.qty} {row.unit}
+                      {row.desc} · {fmt(row.qty, 3)} {row.unit}
                     </span>
                   </div>
                   <div className="hz-owner-actions">
