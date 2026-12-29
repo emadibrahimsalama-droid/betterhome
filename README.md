@@ -118,3 +118,57 @@ The build was checked against the previous shipped build with the same takeoff
 loaded into both: identical screen text, identical grand total, no console
 errors. When you change the arithmetic, compare a known takeoff's totals before
 and after rather than trusting the screen.
+
+## Companies, members and the owner
+
+One company, one owner, any number of members.
+
+- Every account that signs up joins the company automatically as a member (an
+  auth trigger adds the membership). **Next hardening step: an invite code, so
+  only people the owner invited can join.**
+- A member sees and edits only their own projects. That rule did not change.
+- The owner additionally sees every project in the company, can open any of them
+  read-only with its report, and can export it. The owner's extra path is a
+  select-only policy on `projects`, `project_sections`, `brackets` and `lines`;
+  writes stay owner-of-the-row only.
+- The owner screen (لوحة المالك) lists members and their projects, and runs the
+  member lifecycle: create an account with an email and a password the owner
+  sets, replace that password, disable/enable the account (a ban, so sign-in
+  fails), and delete the account with a choice about its projects — keep them in
+  the company (they move to the owner) or delete them with the account.
+
+Those lifecycle calls need privileges the browser must not hold, so they are
+security-definer functions in `0006_org_admin.sql` that check the caller owns the
+company (`admin_create_member`, `admin_set_member_password`,
+`admin_set_member_disabled`, `admin_delete_member`). No service-role key exists
+in the app, in a file, or in the browser.
+
+### Passwords
+
+- A member's password is set by the owner (or replaced later from the owner
+  screen); nobody stores anyone's password in the app.
+- "نسيت كلمة السر" on the lock screen sends a Supabase reset email whose link
+  lands on the app. The app then asks for a new password and saves it.
+- A signed-in user has a "كلمة السر" screen to change it directly.
+- Email delivery depends on the project's SMTP settings. Until a real SMTP
+  provider is configured, Supabase's built-in sender is rate limited (2/hour)
+  and not reliable for real delivery.
+
+### The daily digest
+
+`org_overview()` and `org_digest(p_since)` (both owner-only) return the company,
+its members and its projects, with `total` and `lines` per project. From a
+service-role context, the same data is one query:
+
+```sql
+select p.created_at, p.name, u.email as member_email, p.total,
+       (select count(*) from public.lines l where l.project_id = p.id) as lines
+from public.projects p
+join auth.users u on u.id = p.owner_id
+where p.org_id = (select id from public.organisations order by created_at limit 1)
+  and p.created_at >= now() - interval '1 day'
+order by p.created_at desc;
+```
+
+`total` is written on each save, so a project saved before this release reports 0
+until its next save; `lines` is counted live.

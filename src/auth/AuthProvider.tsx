@@ -15,6 +15,9 @@ interface AuthContextValue {
   signUp: (email: string, password: string, fullName?: string) => Promise<{ needsConfirmation: boolean }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
+  updatePassword: (password: string) => Promise<void>;
+  recovery: boolean;
+  clearRecovery: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -23,6 +26,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState(false);
 
   useEffect(() => {
     if (!supabase) {
@@ -39,8 +43,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .finally(() => alive && setLoading(false));
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ? { id: session.user.id, email: session.user.email ?? null } : null);
+      // a link from the reset email signs the user in and asks for a new password
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
       setLoading(false);
     });
     return () => {
@@ -55,6 +61,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       configured: isConfigured,
       error,
+      recovery,
+      clearRecovery: () => setRecovery(false),
       async signIn(email, password) {
         setError(null);
         if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
@@ -82,6 +90,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!supabase) return;
         await supabase.auth.signOut();
       },
+      async updatePassword(password) {
+        setError(null);
+        if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
+        const { error: err } = await supabase.auth.updateUser({ password });
+        if (err) {
+          setError(err.message);
+          throw err;
+        }
+        setRecovery(false);
+      },
       async resetPassword(email) {
         setError(null);
         if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
@@ -94,7 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [user, loading, error],
+    [user, loading, error, recovery],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

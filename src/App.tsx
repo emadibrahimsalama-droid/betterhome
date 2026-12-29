@@ -319,15 +319,41 @@ function Field({ label, value, onChange, onKey, placeholder, mode, wide, bold, b
 function Chips({ items, value, onPick, label }) {
   return <div className={"hz-chips"} role={"group"} aria-label={label}>{items.map((item) => <button type={"button"} className={value === item.id ? "hz-chip is-on" : "hz-chip"} aria-pressed={value === item.id} onClick={() => onPick(item.id)} key={item.id}>{item.label}</button>)}</div>;
 }
+function PasswordForm({ title, note, onClose }: { title: string; note: string; onClose?: () => void }) {
+  const { updatePassword } = useAuth();
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    if (busy) return;
+    setMsg("");
+    if (pw.length < 6) { setMsg("كلمة السر 6 حروف أو أرقام على الأقل"); return; }
+    if (pw !== pw2) { setMsg("التأكيد مش مطابق"); return; }
+    setBusy(true);
+    try {
+      await updatePassword(pw);
+      setPw("");
+      setPw2("");
+      setMsg("تم حفظ كلمة السر. ادخل بيها من شاشة الدخول.");
+      if (onClose) onClose();
+    } catch (error) {
+      setMsg(String(error && error.message ? error.message : error));
+    }
+    setBusy(false);
+  }
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-owner"}>{<span className={"hz-owner-title"}>{title}</span>}{<p className={"hz-hint"}>{note}</p>}{<label className={"hz-field"}>{<span className={"hz-label"}>كلمة السر الجديدة</span>}{<input className={"hz-input"} dir={"ltr"} type={"password"} autoComplete={"new-password"} value={pw} onChange={(event) => setPw(event.target.value)} />}</label>}{<label className={"hz-field"}>{<span className={"hz-label"}>تأكيد كلمة السر</span>}{<input className={"hz-input"} dir={"ltr"} type={"password"} autoComplete={"new-password"} value={pw2} onChange={(event) => setPw2(event.target.value)} />}</label>}{<div className={"hz-result-actions"}>{<FileButton variant={"primary"} disabled={busy} onClick={() => void save()}>{busy ? "بيتحفظ..." : "احفظ كلمة السر"}</FileButton>}{onClose ? <FileButton variant={"ghost"} onClick={onClose}>رجوع</FileButton> : null}</div>}{msg ? <p className={"hz-copymsg"} role={"status"}>{msg}</p> : null}</div>}</FileCard>;
+}
 export function App() {
   useAppMetas();
-  const { user, signOut } = useAuth();
+  const { user, signOut, recovery } = useAuth();
   const totalRef = useRef(0);
   const {
     data, setData, status: syncStatus, error: syncError, savedAt,
     project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent,
   } = useTakeoffProject(EMPTY, () => totalRef.current);
   const [org, setOrg] = useState<OrgOverview | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [showOwner, setShowOwner] = useState(false);
   const [review, setReview] = useState<{ doc: WireDoc; email: string } | null>(null);
   useEffect(() => {
@@ -570,6 +596,12 @@ export function App() {
   const liveDigits = pending.kind === "ready" ? lineDigits(active, pending.line) : 0;
   const chipDraft = draft;
   const reportActions = <div className={"hz-result-actions"}>{<FileButton variant={"primary"} onClick={downloadPdf} disabled={busy === "pdf"}>{busy === "pdf" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0640 PDF..." : "\u062A\u062D\u0645\u064A\u0644 PDF"}</FileButton>}{<FileButton variant={"primary"} onClick={downloadXlsx} disabled={busy === "xlsx"}>{busy === "xlsx" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0625\u0643\u0633\u0644..." : "\u062A\u062D\u0645\u064A\u0644 Excel"}</FileButton>}{<FileButton variant={"secondary"} onClick={copyReport}>انسخ التقرير</FileButton>}{<FileButton variant={"ghost"} onClick={() => setShowText((open) => !open)}>{showText ? "\u0627\u0642\u0641\u0644 \u0627\u0644\u0646\u0635" : "\u0623\u0648 \u0639\u0644\u0645 \u0639\u0644\u0649 \u0627\u0644\u0646\u0635"}</FileButton>}</div>;
+  if (recovery) {
+    return <PasswordForm title={"كلمة سر جديدة"} note={"فتحت اللينك اللي في الإيميل، فاكتب كلمة السر الجديدة هنا. بعد كده ادخل بيها عادي."} />;
+  }
+  if (showPassword) {
+    return <PasswordForm title={"تغيير كلمة السر"} note={"اكتب كلمة السر الجديدة مرتين، وهتشتغل على طول."} onClose={() => setShowPassword(false)} />;
+  }
   if (review) {
     return <ReviewView doc={review.doc} ownerEmail={review.email} onClose={() => setReview(null)} />;
   }
@@ -592,7 +624,7 @@ export function App() {
       />
     );
   }
-  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{org && <button type={"button"} className={"hz-account-out"} onClick={() => setShowOwner(true)}>لوحة المالك</button>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{<button type={"button"} className={"hz-account-out"} onClick={() => setShowPassword(true)}>كلمة السر</button>}{org && <button type={"button"} className={"hz-account-out"} onClick={() => setShowOwner(true)}>لوحة المالك</button>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
         const count = liveNorm[item.id].brackets.reduce(
           (total, bracket) => total + (bracket.lines || []).length,
           0
