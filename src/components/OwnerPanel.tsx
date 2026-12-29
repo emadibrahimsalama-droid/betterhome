@@ -1,0 +1,334 @@
+// The owner's screen: everyone in the company, every project, and the member
+// lifecycle. Members never see this; the database refuses the calls for them.
+
+import { useMemo, useState } from 'react';
+import { FileButton, FileCard } from '../ui/FileKit';
+import { fromWire, type WireDoc } from '../data/doc';
+import { normalize, reportModelFrom } from '../lib/model';
+import { grandTotal, money } from '../lib/calc';
+import { buildPdf, buildXlsx, saveBlob } from '../lib/report';
+import {
+  createMember,
+  deleteMember,
+  setMemberDisabled,
+  setMemberPassword,
+  type OrgOverview,
+  type OrgProject,
+} from '../data/org';
+
+function day(value: string | null) {
+  if (!value) return '—';
+  try {
+    return new Date(value).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch {
+    return value.slice(0, 10);
+  }
+}
+
+export function OwnerPanel({
+  overview,
+  onClose,
+  onChanged,
+  onOpen,
+}: {
+  overview: OrgOverview;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+  onOpen: (project: OrgProject) => void;
+}) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [keepProjects, setKeepProjects] = useState(true);
+
+  async function run(name: string, work: () => Promise<unknown>, done: string) {
+    setBusy(name);
+    setNote('');
+    try {
+      await work();
+      await onChanged();
+      setNote(done);
+    } catch (error: any) {
+      setNote(String(error?.message || error));
+    }
+    setBusy('');
+  }
+
+  const members = overview.members || [];
+  const projects = overview.projects || [];
+
+  return (
+    <FileCard lang="ar" dir="rtl">
+      <div className="hz-owner">
+        <div className="hz-owner-head">
+          <div>
+            <span className="hz-owner-title">لوحة المالك</span>
+            <span className="hz-owner-org">{overview.org.name}</span>
+          </div>
+          <FileButton variant="ghost" onClick={onClose}>
+            رجوع للحصر
+          </FileButton>
+        </div>
+
+        <div className="hz-block">
+          <span className="hz-label">إضافة عضو جديد</span>
+          <div className="hz-fields">
+            <label className="hz-field">
+              <span className="hz-label">الإيميل</span>
+              <input
+                className="hz-input"
+                dir="ltr"
+                autoComplete="off"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="name@example.com"
+              />
+            </label>
+            <label className="hz-field">
+              <span className="hz-label">كلمة السر اللي تديها له</span>
+              <input
+                className="hz-input"
+                dir="ltr"
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="6 حروف أو أرقام"
+              />
+            </label>
+          </div>
+          <FileButton
+            variant="primary"
+            disabled={busy === 'create'}
+            onClick={() => {
+              void run('create', () => createMember(email.trim(), password), 'تم إنشاء الحساب، وادّيله الإيميل وكلمة السر.').then(() => {
+                setEmail('');
+                setPassword('');
+              });
+            }}
+          >
+            {busy === 'create' ? 'بيتعمل...' : 'أضف العضو'}
+          </FileButton>
+          <span className="hz-hint">إنت اللي بتحدد كلمة السر، وتقدر تغيّرها له في أي وقت من تحت.</span>
+        </div>
+
+        <div className="hz-block">
+          <span className="hz-label">أعضاء الشركة</span>
+          <div className="hz-owner-table">
+            {members.map((member) => (
+              <div className="hz-owner-row" key={member.user_id}>
+                <div className="hz-owner-main">
+                  <span className="hz-owner-mail" dir="ltr">
+                    {member.email}
+                  </span>
+                  <span className="hz-owner-meta">
+                    {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : 'عضو'} · {member.projects} مشروع ·
+                    آخر دخول {day(member.last_sign_in_at)}
+                  </span>
+                </div>
+                {member.role === 'owner' ? null : (
+                  <div className="hz-owner-actions">
+                    <button
+                      type="button"
+                      className="hz-projects-btn"
+                      disabled={busy === member.user_id}
+                      onClick={() => {
+                        const next = window.prompt('كلمة السر الجديدة للعضو (' + member.email + ')');
+                        if (!next) return;
+                        void run(member.user_id, () => setMemberPassword(member.user_id, next), 'تم تغيير كلمة السر.');
+                      }}
+                    >
+                      كلمة سر جديدة
+                    </button>
+                    <button
+                      type="button"
+                      className="hz-projects-btn"
+                      disabled={busy === member.user_id}
+                      onClick={() => {
+                        void run(
+                          member.user_id,
+                          () => setMemberDisabled(member.user_id, !member.disabled_at),
+                          member.disabled_at ? 'تم تشغيل الحساب.' : 'تم إيقاف الحساب، مش هيقدر يدخل.',
+                        );
+                      }}
+                    >
+                      {member.disabled_at ? 'تشغيل' : 'إيقاف'}
+                    </button>
+                    <button
+                      type="button"
+                      className="hz-projects-btn is-danger"
+                      onClick={() => {
+                        setKeepProjects(true);
+                        setConfirmDelete(member.user_id);
+                      }}
+                    >
+                      حذف
+                    </button>
+                  </div>
+                )}
+                {confirmDelete === member.user_id ? (
+                  <div className="hz-owner-confirm">
+                    <span className="hz-projects-note">حذف «{member.email}» نهائي؟</span>
+                    <label className="hz-owner-check">
+                      <input
+                        type="checkbox"
+                        checked={keepProjects}
+                        onChange={(event) => setKeepProjects(event.target.checked)}
+                      />
+                      <span>مشاريعه تفضل في الشركة (تتحول ليك)</span>
+                    </label>
+                    <span className="hz-hint">
+                      {keepProjects
+                        ? 'المشاريع هتفضل موجودة وتبقى باسمك.'
+                        : 'المشاريع هتتمسح مع الحساب، ومش هينفع ترجع.'}
+                    </span>
+                    <div className="hz-owner-actions">
+                      <button
+                        type="button"
+                        className="hz-projects-btn is-danger"
+                        disabled={busy === 'delete'}
+                        onClick={() => {
+                          void run('delete', () => deleteMember(member.user_id, keepProjects), 'تم حذف العضو.').then(() =>
+                            setConfirmDelete(null),
+                          );
+                        }}
+                      >
+                        {busy === 'delete' ? 'بيتمسح...' : keepProjects ? 'احذف الحساب وسيب المشاريع' : 'احذف الحساب والمشاريع'}
+                      </button>
+                      <button type="button" className="hz-projects-btn" onClick={() => setConfirmDelete(null)}>
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="hz-block">
+          <span className="hz-label">مشاريع الشركة ({projects.length})</span>
+          <div className="hz-owner-table">
+            {projects.map((project) => (
+              <div className="hz-owner-row" key={project.id}>
+                <div className="hz-owner-main">
+                  <span className="hz-owner-name">{project.name}</span>
+                  <span className="hz-owner-meta" dir="auto">
+                    {project.owner_email} · {day(project.updated_at)} · {project.lines} بند · {money(project.total)} ج.م
+                  </span>
+                </div>
+                <div className="hz-owner-actions">
+                  <button type="button" className="hz-projects-btn" onClick={() => onOpen(project)}>
+                    افتح للمراجعة
+                  </button>
+                </div>
+              </div>
+            ))}
+            {projects.length ? null : <span className="hz-hint">لسه مفيش مشاريع.</span>}
+          </div>
+        </div>
+
+        {note ? (
+          <p className="hz-copymsg" role="status">
+            {note}
+          </p>
+        ) : null}
+      </div>
+    </FileCard>
+  );
+}
+
+export function ReviewView({
+  doc,
+  ownerEmail,
+  onClose,
+}: {
+  doc: WireDoc;
+  ownerEmail: string;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const appDoc = useMemo(() => fromWire(doc) || {}, [doc]);
+  const model = useMemo(() => {
+    const date = new Date().toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+    return reportModelFrom(normalize(appDoc), doc.project?.name || '', date);
+  }, [appDoc, doc]);
+  const total = useMemo(() => grandTotal(normalize(appDoc)).cost, [appDoc]);
+
+  async function save(kind: 'pdf' | 'xlsx') {
+    setBusy(kind);
+    setMsg('');
+    try {
+      const blob = kind === 'pdf' ? await buildPdf(model) : buildXlsx(model);
+      const ok = await saveBlob(blob, `hasr-${doc.project?.name || 'review'}.${kind}`);
+      setMsg(ok ? 'الملف جاهز في التنزيلات.' : 'المتصفح منع التحميل من هنا.');
+    } catch (error: any) {
+      setMsg('حصلت مشكلة في التجهيز: ' + String(error?.message || error));
+    }
+    setBusy('');
+  }
+
+  return (
+    <FileCard lang="ar" dir="rtl">
+      <div className="hz-owner">
+        <div className="hz-owner-head">
+          <div>
+            <span className="hz-owner-title">مراجعة مشروع</span>
+            <span className="hz-owner-org">
+              {doc.project?.name} · صاحبه {ownerEmail}
+            </span>
+          </div>
+          <FileButton variant="ghost" onClick={onClose}>
+            رجوع للوحة
+          </FileButton>
+        </div>
+
+        <p className="hz-hint">عرض للمراجعة بس: مش بتعدّل ومش بيتحفظ. تقدر تطبع أو تنزّل التقرير.</p>
+
+        <div className="hz-owner-total">
+          <span>الإجمالي العام</span>
+          <b>{money(total)} ج.م</b>
+        </div>
+
+        {(model.sections || []).map((section: any) => (
+          <div className="hz-block" key={section.id}>
+            <span className="hz-label">{section.title}</span>
+            <span className="hz-unitnote">{section.summary}</span>
+            <div className="hz-owner-table">
+              {(section.rows || []).map((row: any, index: number) => (
+                <div className="hz-owner-row" key={index}>
+                  <div className="hz-owner-main">
+                    <span className="hz-owner-name">{row.item}</span>
+                    <span className="hz-owner-meta" dir="auto">
+                      {row.desc} · {row.qty} {row.unit}
+                    </span>
+                  </div>
+                  <div className="hz-owner-actions">
+                    <span className="hz-owner-money">{row.cost === null ? 'من غير سعر' : money(row.cost) + ' ج.م'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {section.subtotal ? <span className="hz-unitnote">إجمالي القسم: {money(section.subtotal)} ج.م</span> : null}
+          </div>
+        ))}
+
+        <div className="hz-result-actions">
+          <FileButton variant="primary" disabled={busy === 'pdf'} onClick={() => void save('pdf')}>
+            {busy === 'pdf' ? 'بيتجهز...' : 'تحميل PDF'}
+          </FileButton>
+          <FileButton variant="primary" disabled={busy === 'xlsx'} onClick={() => void save('xlsx')}>
+            {busy === 'xlsx' ? 'بيتجهز...' : 'تحميل Excel'}
+          </FileButton>
+        </div>
+        {msg ? (
+          <p className="hz-copymsg" role="status">
+            {msg}
+          </p>
+        ) : null}
+      </div>
+    </FileCard>
+  );
+}

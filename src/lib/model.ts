@@ -1,0 +1,286 @@
+// The document model: normalisation of a stored takeoff, the human labels for
+// a line, and the report model that the screen, the PDF and the spreadsheet all
+// share. One implementation, so a reviewed project exports exactly like the
+// owner's own screen.
+
+import { BRAND } from '../brand';
+import {
+  SECTIONS,
+  SECTION_IDS,
+  bracketTotals,
+  concreteElement,
+  elecBand,
+  fillType,
+  finishBand,
+  finishSize,
+  fmt,
+  grandTotal,
+  lineCost,
+  lineQty,
+  lineUnit,
+  parseNum,
+  partsText,
+  priceNum,
+  sectionGroups,
+  sectionHeadline,
+  sectionNotes,
+  sectionSummary,
+  settingsOf,
+  sizeLabel,
+} from './calc';
+
+let seq = 0;
+function newId(prefix: string) {
+  seq += 1;
+  return prefix + "-" + Date.now().toString(36) + "-" + seq;
+}
+
+export function normalize(raw: any): any {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const out = { active: SECTION_IDS.indexOf(source.active) !== -1 ? source.active : "rebar" };
+  SECTION_IDS.forEach((id) => {
+    const saved = source[id] && typeof source[id] === "object" ? source[id] : {};
+    let brackets = Array.isArray(saved.brackets) && saved.brackets.length ? saved.brackets : null;
+    if (!brackets) brackets = [{ id: newId(id + "-b"), lines: [] }];
+    brackets = brackets.map((bracket) => ({
+      id: bracket && bracket.id ? bracket.id : newId("b"),
+      lines: bracket && Array.isArray(bracket.lines) ? bracket.lines : []
+    }));
+    const activeId = brackets.some((bracket) => bracket.id === saved.activeId) ? saved.activeId : brackets[brackets.length - 1].id;
+    out[id] = {
+      brackets,
+      activeId,
+      lap: saved.lap === void 0 || saved.lap === null ? "" : String(saved.lap),
+      wastage: saved.wastage === void 0 || saved.wastage === null ? "" : String(saved.wastage),
+      price: saved.price === void 0 || saved.price === null ? "" : String(saved.price),
+      totalQty: saved.totalQty === void 0 || saved.totalQty === null ? "" : String(saved.totalQty),
+      labor: saved.labor === void 0 || saved.labor === null ? "" : String(saved.labor),
+      laborCount: saved.laborCount === void 0 || saved.laborCount === null ? "" : String(saved.laborCount),
+      factor: saved.factor === void 0 || saved.factor === null ? "" : String(saved.factor),
+      mix: saved.mix && typeof saved.mix === "object" ? { ...saved.mix } : {}
+    };
+  });
+  return out;
+}
+
+export function lineTitle(section, line) {
+  if (section === "rebar") return `\u0642\u0637\u0631 ${fmt(line.dia, 0)} \u0645\u0645`;
+  if (section === "concrete") return concreteElement(line.type).label;
+  if (section === "dig") return "\u062D\u0641\u0631";
+  if (section === "fill") return fillType(line.type).label;
+  if (section === "finishing") return finishBand(line.band).label;
+  return elecBand(line.band).label;
+}
+export function lineDetail(section, line) {
+  const parts = [];
+  if (section === "rebar") {
+    parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+  } else if (section === "concrete" || section === "dig" || section === "fill") {
+    parts.push({
+      t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
+      ltr: true
+    });
+    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0628\u0646\u062F " + fmt(line.price) + " \u062C.\u0645/\u0645\xB3" });
+  } else if (section === "finishing") {
+    if (finishBand(line.band).unit === "m2") {
+      parts.push({
+        t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`,
+        ltr: true
+      });
+    } else {
+      parts.push({ t: `${Number(line.count) || 0}`, ltr: true });
+      parts.push({ t: "\u0639\u062F\u062F" });
+      const size = finishSize(line);
+      if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+    }
+  } else if (elecBand(line.band).unit === "m") {
+    const runs = Number(line.count) > 0 ? Number(line.count) : 1;
+    parts.push({ t: `${runs} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+    const size = sizeLabel(line);
+    if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+  } else {
+    parts.push({ t: `${Number(line.count) || 0}`, ltr: true });
+    parts.push({ t: "\u0639\u062F\u062F" });
+  }
+  return parts;
+}
+
+export function rowDims(sectionId: string, line: any) {
+  if (sectionId === "rebar") {
+    return {
+      count: Number(line.count) || 0,
+      len: Number(line.len) || 0,
+      wid: null,
+      hgt: null,
+      size: Number(line.dia) || null
+    };
+  }
+  if (sectionId === "concrete" || sectionId === "dig" || sectionId === "fill") {
+    return {
+      count: Number(line.count) || 0,
+      len: Number(line.len) || 0,
+      wid: Number(line.wid) || 0,
+      hgt: Number(line.hgt) || 0,
+      size: null
+    };
+  }
+  if (sectionId === "finishing") {
+    return {
+      count: Number(line.count) || 0,
+      len: Number(line.len) || null,
+      wid: Number(line.wid) || null,
+      hgt: null,
+      size: null
+    };
+  }
+  const metre = elecBand(line.band).unit === "m";
+  return {
+    count: Number(line.count) > 0 ? Number(line.count) : metre ? 1 : 0,
+    len: metre ? Number(line.len) || null : null,
+    wid: null,
+    hgt: null,
+    size: metre ? sizeLabel(line) || null : null
+  };
+}
+
+export function reportModelFrom(norm, projectName, dateLabel) {
+  const grand = grandTotal(norm);
+  const concretePart = sectionSummary("concrete", norm.concrete);
+  const concreteMix = concretePart.settings.mix;
+  const sections = SECTIONS.map((item) => {
+    const data2 = norm[item.id];
+    const part = sectionSummary(item.id, data2);
+    const rows = [];
+    (data2.brackets || []).forEach((bracket, bracketIndex) => {
+      (bracket.lines || []).forEach((line) => {
+        const qty = lineQty(item.id, line, part.settings);
+        const cost = lineCost(item.id, line, part.settings);
+        rows.push({
+          bracket: bracketIndex + 1,
+          item: lineTitle(item.id, line),
+          desc: lineDetail(item.id, line).map((entry) => entry.t).join(" "),
+          qty,
+          unit: lineUnit(item.id, line),
+          price: cost !== null && qty > 0 ? cost / qty : null,
+          cost,
+          ...rowDims(item.id, line)
+        });
+      });
+    });
+    if (item.id === "concrete") {
+      const typedQty = parseNum(data2 && data2.totalQty || 0) || 0;
+      if (typedQty > 0) {
+        rows.forEach((row) => {
+          row.price = null;
+          row.cost = null;
+        });
+      }
+      if (typedQty > 0) {
+        rows.push({
+          item: "\u0643\u0645\u064A\u0629 \u0643\u0644\u064A\u0629 \u0644\u0644\u062E\u0631\u0633\u0627\u0646\u0629",
+          desc: "",
+          qty: typedQty,
+          unit: "\u0645\xB3",
+          price: part.settings.price || null,
+          cost: part.settings.price ? typedQty * part.settings.price : null,
+          count: null,
+          len: null,
+          wid: null,
+          hgt: null,
+          size: null
+        });
+      }
+      if (part.labor > 0) {
+        rows.push({
+          item: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0629",
+          desc: "",
+          qty: part.laborQty || part.totalQty,
+          unit: "\u0645\xB3",
+          price: part.labor,
+          cost: part.laborCost,
+          count: null,
+          len: null,
+          wid: null,
+          hgt: null,
+          size: null
+        });
+      }
+    } else if (part.labor > 0 || part.laborCount > 0) {
+      const labName = item.id === "rebar" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062D\u062F\u064A\u062F" : item.id === "finishing" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062A\u0634\u0637\u064A\u0628\u0627\u062A" : item.id === "dig" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062D\u0641\u0631" : item.id === "fill" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0625\u062D\u0644\u0627\u0644" : "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0627\u0644\u0633\u0628\u0627\u0643\u0629";
+      const labUnit = item.id === "rebar" ? "\u0637\u0646" : item.id === "finishing" ? "\u0645\xB2" : item.id === "dig" || item.id === "fill" ? "\u0645\xB3" : "\u0645.\u0637";
+      if (part.labor > 0) {
+        rows.push({
+          item: labName,
+          desc: "",
+          qty: part.laborQty,
+          unit: labUnit,
+          price: part.labor,
+          cost: part.labor * part.laborQty,
+          count: null,
+          len: null,
+          wid: null,
+          hgt: null,
+          size: null
+        });
+      }
+      if (part.laborCount > 0 && part.count > 0) {
+        rows.push({
+          item: item.id === "finishing" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0639\u062F\u062F" : "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0646\u0642\u0627\u0637",
+          desc: "",
+          qty: part.count,
+          unit: "\u0639\u062F\u062F",
+          price: part.laborCount,
+          cost: part.laborCount * part.count,
+          count: null,
+          len: null,
+          wid: null,
+          hgt: null,
+          size: null
+        });
+      }
+    }
+    const groups = sectionGroups(item.id, data2).map((group) => ({
+      label: group.label,
+      qty: group.qty,
+      unit: group.unit,
+      digits: group.digits,
+      cost: group.cost + (item.id === "concrete" ? (part.labor || 0) * group.qty : 0)
+    }));
+    return {
+      id: item.id,
+      title: item.title,
+      summary: partsText(sectionHeadline(item.id, part)),
+      subtotal: part.cost > 0 ? part.cost : null,
+      notes: sectionNotes(item.id, part),
+      rows,
+      groups
+    };
+  });
+  return {
+    owner: BRAND.owner,
+    phone: BRAND.ownerPhone,
+    company: BRAND.company,
+    project: projectName || "",
+    title: "\u062D\u0635\u0631 \u0634\u0627\u0645\u0644",
+    date: dateLabel,
+    logo: BRAND.logo,
+    mix: {
+      filled: concreteMix.filled,
+      total: concreteMix.total,
+      manual: concretePart.settings.manualPrice,
+      qty: concretePart.totalQty || concretePart.buy,
+      cost: concretePart.cost,
+      lines: concreteMix.lines.map((line) => ({
+        label: line.label,
+        qty: line.qty,
+        unit: line.unit,
+        price: line.price,
+        priceUnit: line.priceUnit,
+        cost: line.cost
+      }))
+    },
+    sections,
+    grand: grand.cost,
+    unpriced: grand.unpriced
+  };
+}

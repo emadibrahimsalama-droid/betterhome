@@ -56,6 +56,7 @@ export function coverHtml(model) {
       <img src="${model.logo}" alt="" style="width:128px;height:auto" />
       <div style="flex:1">
           <div style="font-size:20px;font-weight:bold;color:#1c1917">${esc(model.title)}</div>
+          ${model.project ? `<div style="font-size:15px;font-weight:bold;color:#0f6b5f;margin-top:6px" dir="rtl">${esc("\u0627\u0644\u0645\u0634\u0631\u0648\u0639: " + model.project)}</div>` : ""}
           <div style="font-size:13px;color:#5c4133;margin-top:4px">${esc(model.company)}</div>
           <div style="font-size:16px;font-weight:bold;color:#2A1810;margin-top:6px;letter-spacing:0.01em" dir="rtl">${esc(model.owner)}</div>
           <div style="font-size:13px;font-weight:bold;color:#2A1810;margin-top:2px;text-align:right" dir="ltr">${esc(model.phone)}</div>
@@ -431,6 +432,7 @@ export function buildXlsx(model) {
   ];
   const rows = [];
   rows.push([null, null, { v: model.title, s: 2 }]);
+  if (model.project) rows.push([null, null, { v: "\u0627\u0644\u0645\u0634\u0631\u0648\u0639: " + model.project, s: 4 }]);
   rows.push([null, null, { v: model.company, s: 1 }]);
   rows.push([null, null, { v: model.owner, s: 4 }]);
   rows.push([null, null, { v: model.phone, s: 5 }]);

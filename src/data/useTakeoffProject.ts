@@ -43,9 +43,9 @@ const PROJECT_KEY = 'hasr-shamel.project';
 const LOCAL_KEY = 'unified-takeoff.v1';
 const NEW_PROJECT_NAME = 'مشروع جديد';
 
-export function useTakeoffProject(initial: AppDoc): ProjectState {
+export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): ProjectState {
   const { user } = useAuth();
-  const [data, setDataState] = useState<AppDoc>(() => readLocal(initial));
+  const [data, setDataState] = useState<AppDoc>(() => readLocal('scratch', initial));
   const [status, setStatus] = useState<SyncStatus>(isConfigured ? 'loading' : 'local');
   const [error, setError] = useState<string | null>(null);
   const [project, setProject] = useState<ProjectSummary | null>(null);
@@ -63,7 +63,7 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
     setDataState((prev) => {
       const value = typeof next === 'function' ? (next as (p: AppDoc) => AppDoc)(prev) : next;
       dataRef.current = value;
-      writeLocal(value);
+      writeLocal(value, projectRef.current?.id);
       return value;
     });
   }, []);
@@ -89,11 +89,11 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
       const remote = fromWire(wire);
       const remoteHasData =
         remote && Object.values(remote).some((section: any) => section?.brackets?.some((b: any) => b.lines?.length));
-      const next = remoteHasData ? remote! : local;
+      const next = remoteHasData ? remote! : readLocal(summary.id, local);
       hydrated.current = false;
       setDataState(next);
       dataRef.current = next;
-      writeLocal(next);
+      writeLocal(next, summary.id);
       lastSent.current = JSON.stringify(toWire(next, summary as any));
       setSavedAt(summary.updated_at ?? null);
       hydrated.current = true;
@@ -125,7 +125,7 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
           list = await refreshProjects();
           chosen = list.find((item) => item.id === id)!;
         }
-        await openProject(chosen, readLocal(initial));
+        await openProject(chosen, readLocal(chosen.id, initial));
       } catch (err: any) {
         setError(String(err?.message || err));
         setStatus('error');
@@ -160,7 +160,7 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
 
     const run = async () => {
       try {
-        await saveProjectDoc(target.id, wire);
+        await saveProjectDoc(target.id, wire, getTotal ? Math.round(getTotal() * 100) / 100 : 0);
         lastSent.current = serialised;
         setSavedAt(new Date().toISOString());
         setStatus('saved');
@@ -182,7 +182,7 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
     };
-  }, [data, user]);
+  }, [data, user, getTotal]);
 
   const reload = useCallback(async () => {
     if (user) await hydrate(user.id);
@@ -197,7 +197,7 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
         const list = projects.length ? projects : await refreshProjects();
         const chosen = list.find((item) => item.id === id);
         if (!chosen) throw new Error('project not found');
-        await openProject(chosen, readLocal(initial));
+        await openProject(chosen, readLocal(chosen.id, initial));
       } catch (err: any) {
         setError(String(err?.message || err));
         setStatus('error');
@@ -284,9 +284,9 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
   };
 }
 
-function readLocal(fallback: AppDoc): AppDoc {
+function readLocal(projectId: string, fallback: AppDoc): AppDoc {
   try {
-    const raw = window.localStorage.getItem(LOCAL_KEY);
+    const raw = window.localStorage.getItem(LOCAL_KEY + '.' + projectId);
     if (!raw) return fallback;
     const value = JSON.parse(raw);
     return value && typeof value === 'object' ? value : fallback;
@@ -295,9 +295,9 @@ function readLocal(fallback: AppDoc): AppDoc {
   }
 }
 
-function writeLocal(value: AppDoc) {
+function writeLocal(value: AppDoc, projectId?: string) {
   try {
-    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(value));
+    window.localStorage.setItem(LOCAL_KEY + '.' + (projectId || 'scratch'), JSON.stringify(value));
   } catch {
     /* private mode, nothing to do */
   }

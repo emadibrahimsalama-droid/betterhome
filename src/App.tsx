@@ -1,9 +1,14 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ICON_DATA_URI } from './lib/icon';
 import { BRAND } from './brand';
+import { lineDetail, lineTitle, normalize, reportModelFrom } from './lib/model';
 import { useAuth } from './auth/AuthProvider';
 import { useTakeoffProject } from './data/useTakeoffProject';
 import { ProjectsBar } from './components/ProjectsBar';
+import { OwnerPanel, ReviewView } from './components/OwnerPanel';
+import { fetchOrgOverview, type OrgOverview, type OrgProject } from './data/org';
+import { loadProjectDoc } from './data/projects';
+import type { WireDoc } from './data/doc';
 import {
     Callout, Caption, Closing, FileButton, FileCard, Group, Header, Paragraph,
 } from './ui/FileKit';
@@ -151,33 +156,6 @@ function Parts({ parts }) {
   return <span className={"hz-parts"}>{parts.map(
     (part, index) => part.ltr ? <bdi dir={"ltr"} key={index}>{part.t}</bdi> : <span key={index}>{part.t}</span>
   )}</span>;
-}
-function normalize(raw) {
-  const source = raw && typeof raw === "object" ? raw : {};
-  const out = { active: SECTION_IDS.indexOf(source.active) !== -1 ? source.active : "rebar" };
-  SECTION_IDS.forEach((id) => {
-    const saved = source[id] && typeof source[id] === "object" ? source[id] : {};
-    let brackets = Array.isArray(saved.brackets) && saved.brackets.length ? saved.brackets : null;
-    if (!brackets) brackets = [{ id: newId(id + "-b"), lines: [] }];
-    brackets = brackets.map((bracket) => ({
-      id: bracket && bracket.id ? bracket.id : newId("b"),
-      lines: bracket && Array.isArray(bracket.lines) ? bracket.lines : []
-    }));
-    const activeId = brackets.some((bracket) => bracket.id === saved.activeId) ? saved.activeId : brackets[brackets.length - 1].id;
-    out[id] = {
-      brackets,
-      activeId,
-      lap: saved.lap === void 0 || saved.lap === null ? "" : String(saved.lap),
-      wastage: saved.wastage === void 0 || saved.wastage === null ? "" : String(saved.wastage),
-      price: saved.price === void 0 || saved.price === null ? "" : String(saved.price),
-      totalQty: saved.totalQty === void 0 || saved.totalQty === null ? "" : String(saved.totalQty),
-      labor: saved.labor === void 0 || saved.labor === null ? "" : String(saved.labor),
-      laborCount: saved.laborCount === void 0 || saved.laborCount === null ? "" : String(saved.laborCount),
-      factor: saved.factor === void 0 || saved.factor === null ? "" : String(saved.factor),
-      mix: saved.mix && typeof saved.mix === "object" ? { ...saved.mix } : {}
-    };
-  });
-  return out;
 }
 function clearDraft(section, draft) {
   if (section === "rebar") return { ...draft, count: "", len: "" };
@@ -333,47 +311,6 @@ function buildPending(section, draft, s) {
   }
   return { kind: "ready", line: { id: newId("l"), band: band.id, count, len: 0, size: "", price: priceRaw } };
 }
-function lineTitle(section, line) {
-  if (section === "rebar") return `\u0642\u0637\u0631 ${fmt(line.dia, 0)} \u0645\u0645`;
-  if (section === "concrete") return concreteElement(line.type).label;
-  if (section === "dig") return "\u062D\u0641\u0631";
-  if (section === "fill") return fillType(line.type).label;
-  if (section === "finishing") return finishBand(line.band).label;
-  return elecBand(line.band).label;
-}
-function lineDetail(section, line) {
-  const parts = [];
-  if (section === "rebar") {
-    parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
-  } else if (section === "concrete" || section === "dig" || section === "fill") {
-    parts.push({
-      t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
-      ltr: true
-    });
-    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0628\u0646\u062F " + fmt(line.price) + " \u062C.\u0645/\u0645\xB3" });
-  } else if (section === "finishing") {
-    if (finishBand(line.band).unit === "m2") {
-      parts.push({
-        t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`,
-        ltr: true
-      });
-    } else {
-      parts.push({ t: `${Number(line.count) || 0}`, ltr: true });
-      parts.push({ t: "\u0639\u062F\u062F" });
-      const size = finishSize(line);
-      if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
-    }
-  } else if (elecBand(line.band).unit === "m") {
-    const runs = Number(line.count) > 0 ? Number(line.count) : 1;
-    parts.push({ t: `${runs} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
-    const size = sizeLabel(line);
-    if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
-  } else {
-    parts.push({ t: `${Number(line.count) || 0}`, ltr: true });
-    parts.push({ t: "\u0639\u062F\u062F" });
-  }
-  return parts;
-}
 function Field({ label, value, onChange, onKey, placeholder, mode, wide, bold, big }) {
   const classes = ["hz-field"];
   if (wide) classes.push("hz-field-wide");
@@ -385,10 +322,20 @@ function Chips({ items, value, onPick, label }) {
 export function App() {
   useAppMetas();
   const { user, signOut } = useAuth();
+  const totalRef = useRef(0);
   const {
     data, setData, status: syncStatus, error: syncError, savedAt,
     project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent,
-  } = useTakeoffProject(EMPTY);
+  } = useTakeoffProject(EMPTY, () => totalRef.current);
+  const [org, setOrg] = useState<OrgOverview | null>(null);
+  const [showOwner, setShowOwner] = useState(false);
+  const [review, setReview] = useState<{ doc: WireDoc; email: string } | null>(null);
+  useEffect(() => {
+    if (!user) { setOrg(null); setShowOwner(false); setReview(null); return; }
+    let live = true;
+    fetchOrgOverview().then((value) => { if (live) setOrg(value); }).catch(() => { if (live) setOrg(null); });
+    return () => { live = false; };
+  }, [user]);
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   const [notice, setNotice] = useState("");
   const [showResult, setShowResult] = useState(false);
@@ -425,185 +372,16 @@ export function App() {
   const brackets = section.brackets;
   const sum = sectionSummary(active, section);
   const grand = grandTotal(liveNorm);
+  totalRef.current = grand.cost;
   const text = reportText(liveNorm, todayLabel(), OWNER);
   const ready = syncStatus !== "loading";
   const persists = syncStatus === 'ready' || syncStatus === 'saving' || syncStatus === 'saved';
   const activeBracket = brackets.find((bracket) => bracket.id === activeId) || brackets[brackets.length - 1];
   const concretePart = sectionSummary("concrete", liveNorm.concrete);
   const concreteMix = concretePart.settings.mix;
-  function rowDims(sectionId, line) {
-    if (sectionId === "rebar") {
-      return {
-        count: Number(line.count) || 0,
-        len: Number(line.len) || 0,
-        wid: null,
-        hgt: null,
-        size: Number(line.dia) || null
-      };
-    }
-    if (sectionId === "concrete" || sectionId === "dig" || sectionId === "fill") {
-      return {
-        count: Number(line.count) || 0,
-        len: Number(line.len) || 0,
-        wid: Number(line.wid) || 0,
-        hgt: Number(line.hgt) || 0,
-        size: null
-      };
-    }
-    if (sectionId === "finishing") {
-      return {
-        count: Number(line.count) || 0,
-        len: Number(line.len) || null,
-        wid: Number(line.wid) || null,
-        hgt: null,
-        size: null
-      };
-    }
-    const metre = elecBand(line.band).unit === "m";
-    return {
-      count: Number(line.count) > 0 ? Number(line.count) : metre ? 1 : 0,
-      len: metre ? Number(line.len) || null : null,
-      wid: null,
-      hgt: null,
-      size: metre ? sizeLabel(line) || null : null
-    };
-  }
+
   function reportModel() {
-    const sections = SECTIONS.map((item) => {
-      const data2 = liveNorm[item.id];
-      const part = sectionSummary(item.id, data2);
-      const rows = [];
-      (data2.brackets || []).forEach((bracket, bracketIndex) => {
-        (bracket.lines || []).forEach((line) => {
-          const qty = lineQty(item.id, line, part.settings);
-          const cost = lineCost(item.id, line, part.settings);
-          rows.push({
-            bracket: bracketIndex + 1,
-            item: lineTitle(item.id, line),
-            desc: lineDetail(item.id, line).map((entry) => entry.t).join(" "),
-            qty,
-            unit: lineUnit(item.id, line),
-            price: cost !== null && qty > 0 ? cost / qty : null,
-            cost,
-            ...rowDims(item.id, line)
-          });
-        });
-      });
-      if (item.id === "concrete") {
-        const typedQty = parseNum(data2 && data2.totalQty || 0) || 0;
-        if (typedQty > 0) {
-          rows.forEach((row) => {
-            row.price = null;
-            row.cost = null;
-          });
-        }
-        if (typedQty > 0) {
-          rows.push({
-            item: "\u0643\u0645\u064A\u0629 \u0643\u0644\u064A\u0629 \u0644\u0644\u062E\u0631\u0633\u0627\u0646\u0629",
-            desc: "",
-            qty: typedQty,
-            unit: "\u0645\xB3",
-            price: part.settings.price || null,
-            cost: part.settings.price ? typedQty * part.settings.price : null,
-            count: null,
-            len: null,
-            wid: null,
-            hgt: null,
-            size: null
-          });
-        }
-        if (part.labor > 0) {
-          rows.push({
-            item: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0629",
-            desc: "",
-            qty: part.laborQty || part.totalQty,
-            unit: "\u0645\xB3",
-            price: part.labor,
-            cost: part.laborCost,
-            count: null,
-            len: null,
-            wid: null,
-            hgt: null,
-            size: null
-          });
-        }
-      } else if (part.labor > 0 || part.laborCount > 0) {
-        const labName = item.id === "rebar" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062D\u062F\u064A\u062F" : item.id === "finishing" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062A\u0634\u0637\u064A\u0628\u0627\u062A" : item.id === "dig" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062D\u0641\u0631" : item.id === "fill" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0625\u062D\u0644\u0627\u0644" : "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0627\u0644\u0633\u0628\u0627\u0643\u0629";
-        const labUnit = item.id === "rebar" ? "\u0637\u0646" : item.id === "finishing" ? "\u0645\xB2" : item.id === "dig" || item.id === "fill" ? "\u0645\xB3" : "\u0645.\u0637";
-        if (part.labor > 0) {
-          rows.push({
-            item: labName,
-            desc: "",
-            qty: part.laborQty,
-            unit: labUnit,
-            price: part.labor,
-            cost: part.labor * part.laborQty,
-            count: null,
-            len: null,
-            wid: null,
-            hgt: null,
-            size: null
-          });
-        }
-        if (part.laborCount > 0 && part.count > 0) {
-          rows.push({
-            item: item.id === "finishing" ? "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0639\u062F\u062F" : "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0646\u0642\u0627\u0637",
-            desc: "",
-            qty: part.count,
-            unit: "\u0639\u062F\u062F",
-            price: part.laborCount,
-            cost: part.laborCount * part.count,
-            count: null,
-            len: null,
-            wid: null,
-            hgt: null,
-            size: null
-          });
-        }
-      }
-      const groups = sectionGroups(item.id, data2).map((group) => ({
-        label: group.label,
-        qty: group.qty,
-        unit: group.unit,
-        digits: group.digits,
-        cost: group.cost + (item.id === "concrete" ? (part.labor || 0) * group.qty : 0)
-      }));
-      return {
-        id: item.id,
-        title: item.title,
-        summary: partsText(sectionHeadline(item.id, part)),
-        subtotal: part.cost > 0 ? part.cost : null,
-        notes: sectionNotes(item.id, part),
-        rows,
-        groups
-      };
-    });
-    return {
-      owner: OWNER,
-      phone: OWNER_PHONE,
-      company: COMPANY,
-      title: "\u062D\u0635\u0631 \u0634\u0627\u0645\u0644",
-      date: todayLabel(),
-      logo: BRAND.logo,
-      mix: {
-        filled: concreteMix.filled,
-        total: concreteMix.total,
-        manual: concretePart.settings.manualPrice,
-        qty: concretePart.totalQty || concretePart.buy,
-        cost: concretePart.cost,
-        lines: concreteMix.lines.map((line) => ({
-          label: line.label,
-          qty: line.qty,
-          unit: line.unit,
-          price: line.price,
-          priceUnit: line.priceUnit,
-          cost: line.cost
-        }))
-      },
-      sections,
-      grand: grand.cost,
-      unpriced: grand.unpriced
-    };
+    return reportModelFrom(liveNorm, project ? project.name : "", todayLabel());
   }
   async function downloadPdf() {
     if (busy) return;
@@ -792,7 +570,29 @@ export function App() {
   const liveDigits = pending.kind === "ready" ? lineDigits(active, pending.line) : 0;
   const chipDraft = draft;
   const reportActions = <div className={"hz-result-actions"}>{<FileButton variant={"primary"} onClick={downloadPdf} disabled={busy === "pdf"}>{busy === "pdf" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0640 PDF..." : "\u062A\u062D\u0645\u064A\u0644 PDF"}</FileButton>}{<FileButton variant={"primary"} onClick={downloadXlsx} disabled={busy === "xlsx"}>{busy === "xlsx" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0625\u0643\u0633\u0644..." : "\u062A\u062D\u0645\u064A\u0644 Excel"}</FileButton>}{<FileButton variant={"secondary"} onClick={copyReport}>انسخ التقرير</FileButton>}{<FileButton variant={"ghost"} onClick={() => setShowText((open) => !open)}>{showText ? "\u0627\u0642\u0641\u0644 \u0627\u0644\u0646\u0635" : "\u0623\u0648 \u0639\u0644\u0645 \u0639\u0644\u0649 \u0627\u0644\u0646\u0635"}</FileButton>}</div>;
-  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
+  if (review) {
+    return <ReviewView doc={review.doc} ownerEmail={review.email} onClose={() => setReview(null)} />;
+  }
+  if (showOwner && org) {
+    return (
+      <OwnerPanel
+        overview={org}
+        onClose={() => setShowOwner(false)}
+        onChanged={async () => {
+          try { setOrg(await fetchOrgOverview()); } catch (error) { /* keep the last view */ }
+        }}
+        onOpen={async (item: OrgProject) => {
+          try {
+            const doc = await loadProjectDoc(item.id);
+            setReview({ doc, email: item.owner_email });
+          } catch (error: any) {
+            setFileMsg(String(error?.message || error));
+          }
+        }}
+      />
+    );
+  }
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{org && <button type={"button"} className={"hz-account-out"} onClick={() => setShowOwner(true)}>لوحة المالك</button>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
         const count = liveNorm[item.id].brackets.reduce(
           (total, bracket) => total + (bracket.lines || []).length,
           0
@@ -811,7 +611,7 @@ export function App() {
           })}</div>}{on2 && <div className={"hz-form"}>{active === "rebar" && <Fragment>{<div className={"hz-block"}>{<span className={"hz-label"}>القطر (مم)</span>}{<div className={"hz-dia-row"}>{<input className={"hz-input hz-input-dia"} inputMode={"numeric"} enterKeyHint={"done"} autoComplete={"off"} dir={"ltr"} value={chipDraft.dia} placeholder={"16"} onChange={(event) => setDraft({ dia: event.target.value })} onKeyDown={onKey} />}{<div className={"hz-dia-chips"}>{REBAR_DIAMETERS.map((dia) => <button type={"button"} className={Number(chipDraft.dia) === dia ? "hz-dia is-on" : "hz-dia"} aria-pressed={Number(chipDraft.dia) === dia} onClick={() => setDraft({ dia: String(dia) })} key={dia}>{dia}</button>)}</div>}</div>}</div>}{<div className={"hz-fields"}>{<Field label={"\u0639\u062F\u062F \u0627\u0644\u0623\u0633\u064A\u0627\u062E"} value={chipDraft.count} placeholder={"4"} mode={"numeric"} onKey={onKey} onChange={(event) => setDraft({ count: event.target.value })} />}{<Field label={"\u0627\u0644\u0637\u0648\u0644 (\u0645)"} value={chipDraft.len} placeholder={"12.00"} onKey={onKey} onChange={(event) => setDraft({ len: event.target.value })} />}</div>}{<div className={"hz-extra"}>{<Field label={"\u0648\u0635\u0644\u0629 %"} value={section.lap} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ lap: event.target.value }, false)} />}{<Field label={"\u0647\u0627\u0644\u0643 %"} value={section.wastage} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ wastage: event.target.value }, false)} />}{<Field label={"\u0633\u0639\u0631 \u0627\u0644\u0637\u0646 (\u062C.\u0645)"} value={section.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ price: event.target.value }, false)} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0637\u0646 (\u062C.\u0645)"} value={section.labor} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ labor: event.target.value }, false)} />}{<span className={"hz-hint"}>الوصلة والهالك زيادات اختيارية على الوزن، وسعر الطن انت اللي بتكتبه.</span>}</div>}</Fragment>}{active === "concrete" && <Fragment>{<div className={"hz-block"}>{<span className={"hz-label"}>العنصر</span>}{<Chips items={CONCRETE_ELEMENTS} value={chipDraft.type} label={"\u0627\u0644\u0639\u0646\u0635\u0631"} onPick={(id) => setDraft({ type: id })} />}{<span className={"hz-unitnote"}>الحجم = العدد × الطول × العرض × الارتفاع، كله بالمتر.</span>}</div>}{<div className={"hz-fields"}>{<Field label={"\u0627\u0644\u0639\u062F\u062F"} value={chipDraft.count} placeholder={"4"} mode={"numeric"} onKey={onKey} onChange={(event) => setDraft({ count: event.target.value })} />}{<Field label={"\u0627\u0644\u0637\u0648\u0644 (\u0645)"} value={chipDraft.len} placeholder={"2.00"} onKey={onKey} onChange={(event) => setDraft({ len: event.target.value })} />}{<Field label={"\u0627\u0644\u0639\u0631\u0636 (\u0645)"} value={chipDraft.wid} placeholder={"1.50"} onKey={onKey} onChange={(event) => setDraft({ wid: event.target.value })} />}{<Field label={"\u0627\u0644\u0627\u0631\u062A\u0641\u0627\u0639 \u0623\u0648 \u0627\u0644\u0633\u0645\u0643 (\u0645)"} value={chipDraft.hgt} placeholder={"0.40"} onKey={onKey} onChange={(event) => setDraft({ hgt: event.target.value })} />}</div>}{<div className={"hz-extra"}>{<Field label={"\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0644\u0644\u0628\u0646\u062F (\u062C.\u0645)"} value={chipDraft.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => setDraft({ price: event.target.value })} />}{<Field label={"\u0647\u0627\u0644\u0643 %"} value={section.wastage} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ wastage: event.target.value }, false)} />}{<span className={"hz-hint"}>سعر البند لو كتبته بيلغي الخلطة للبند ده لوحده. والهالك زيادة اختيارية على الحجم.</span>}</div>}{<div className={"hz-mix"}>{<div className={"hz-mix-head"}>{<span className={"hz-mix-title"}>خلطة المتر المكعب</span>}{<span className={"hz-mix-total"}>{<Money value={concreteMix.total} />} ج.م / م³</span>}</div>}{concreteMix.lines.map((line) => <div className={"hz-mix-item"} key={line.id}>{<div className={"hz-mix-item-head"}>{<span className={"hz-label hz-label-bold"}>{line.label}</span>}{<span className={"hz-mix-item-cost"}>{line.cost > 0 ? <Fragment>{<Money value={line.cost} />} ج.م</Fragment> : "\u2014"}</span>}</div>}{<div className={"hz-fields"}>{<Field label={`\u0627\u0644\u0643\u0645\u064A\u0629 \u0644\u0644\u0645\u062A\u0631 (${line.unit})`} value={section.mix && section.mix[line.qtyKey] || ""} placeholder={line.id === "cement" ? "350" : "0.80"} onKey={onKey} onChange={(event) => updateMix(line.qtyKey, event.target.value)} />}{<Field label={line.priceUnit === "\u0637\u0646" ? "\u0633\u0639\u0631 \u0627\u0644\u0637\u0646 (\u062C.\u0645)" : "\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 (\u062C.\u0645)"} value={section.mix && section.mix[line.priceKey] || ""} placeholder={line.id === "cement" ? "2200" : "350"} onKey={onKey} onChange={(event) => updateMix(line.priceKey, event.target.value)} />}</div>}</div>)}</div>}{<div className={"hz-mix-total-qty"}>{<div className={"hz-fields"}>{<Field label={"\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0643\u0644\u064A\u0629 \u0644\u0644\u062E\u0631\u0633\u0627\u0646\u0629 (\u0645\xB3)"} value={section.totalQty} placeholder={concretePart.buy > 0 ? fmt(concretePart.buy) : "0.00"} onKey={onKey} onChange={(event) => updateSection({ totalQty: event.target.value }, false)} />}{<Field label={"\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0628\u062F\u0644 \u0627\u0644\u062E\u0644\u0637\u0629 (\u062C.\u0645)"} value={section.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ price: event.target.value }, false)} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 (\u062C.\u0645)"} value={section.labor} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ labor: event.target.value }, false)} />}</div>}{<span className={"hz-hint"}>{concretePart.typedQty ? "\u0627\u0644\u0643\u0645\u064A\u0629 \u062F\u064A \u0627\u0644\u0644\u064A \u0627\u0646\u062A \u0643\u062A\u0628\u062A\u0647\u0627\u060C \u0648\u0627\u0644\u062A\u0643\u0644\u0641\u0629 \u0628\u062A\u062A\u062D\u0633\u0628 \u0639\u0644\u064A\u0647\u0627." : `\u0633\u0627\u064A\u0628\u0647\u0627 \u0641\u0627\u0636\u064A\u0629\u060C \u0641\u0647\u064A \u0645\u062C\u0645\u0648\u0639 \u0633\u0637\u0648\u0631 \u0627\u0644\u0639\u0646\u0627\u0635\u0631 (${fmt(
                   concretePart.buy
                 )} \u0645\xB3) \u0648\u0628\u062A\u062A\u062D\u062F\u062F \u0644\u0648\u062D\u062F\u0647\u0627.`}</span>}</div>}{<div className={"hz-mix-eq"}>{<div className={"hz-mix-eq-cell"}>{<span className={"hz-mix-eq-label"}>الكمية الكلية</span>}{<span className={"hz-mix-eq-value"}>{<Num value={concretePart.totalQty} digits={2} />}{<Unit>م³</Unit>}</span>}</div>}{<span className={"hz-mix-eq-op"}>×</span>}{<div className={"hz-mix-eq-cell"}>{<span className={"hz-mix-eq-label"}>تكلفة المتر</span>}{<span className={"hz-mix-eq-value"}>{<Money value={concretePart.unitPrice} />}{<Unit>ج.م</Unit>}</span>}</div>}{<span className={"hz-mix-eq-op"}>=</span>}{<div className={"hz-mix-eq-cell hz-mix-eq-total"}>{<span className={"hz-mix-eq-label"}>التكلفة الكلية</span>}{<span className={"hz-mix-eq-value"}>{<Money value={concretePart.cost} />}{<Unit>ج.م</Unit>}</span>}</div>}</div>}{concretePart.labor > 0 && <p className={"hz-hint"}>المصنعية على المصبوب بس: {<Money value={concretePart.labor} />} ج.م × {<Money value={concretePart.laborQty} />} م³ = {<Money value={concretePart.laborCost} />} ج.م.</p>}{concretePart.ownCost > 0 && <p className={"hz-hint"}>في {itemsPhrase(concretePart.lines)} بسعر مورد خاص بيها: {<Money value={concretePart.ownQty} />} م³ بتكلفة {<Money value={concretePart.ownCost} />} ج.م، محسوبة بسعرها ومش داخلة في الضرب.</p>}</Fragment>}{(active === "dig" || active === "fill") && <Fragment>{active === "fill" && <div className={"hz-block"}>{<span className={"hz-label"}>خلطة الإحلال</span>}{<div className={"hz-fields"}>{<Field label={"\u0646\u0633\u0628\u0629 \u0627\u0644\u0631\u0645\u0644 %"} value={section.mix && section.mix.sandPct || ""} placeholder={"50"} onKey={onKey} onChange={(event) => updateMix("sandPct", event.target.value)} />}{<Field label={"\u0646\u0633\u0628\u0629 \u0627\u0644\u0631\u0643\u0627\u0645 %"} value={section.mix && section.mix.aggPct || ""} placeholder={"50"} onKey={onKey} onChange={(event) => updateMix("aggPct", event.target.value)} />}</div>}{<div className={"hz-fields"}>{<Field label={"\u0633\u0639\u0631 \u0645\u062A\u0631 \u0627\u0644\u0631\u0645\u0644 (\u062C.\u0645)"} value={section.mix && section.mix.sandPrice || ""} placeholder={"180"} onKey={onKey} onChange={(event) => updateMix("sandPrice", event.target.value)} />}{<Field label={"\u0633\u0639\u0631 \u0645\u062A\u0631 \u0627\u0644\u0631\u0643\u0627\u0645 (\u062C.\u0645)"} value={section.mix && section.mix.aggPrice || ""} placeholder={"240"} onKey={onKey} onChange={(event) => updateMix("aggPrice", event.target.value)} />}</div>}{<span className={"hz-unitnote"}>{"تكلفة المتر من الخلطة: " + fmt(fillMixCost(section.mix).total) + " ج.م"}</span>}</div>}{<div className={"hz-fields"}>{<Field label={"\u0627\u0644\u0639\u062F\u062F"} value={chipDraft.count} placeholder={"4"} onKey={onKey} onChange={(event) => setDraft({ count: event.target.value })} />}{<Field label={"\u0627\u0644\u0637\u0648\u0644 (\u0645)"} value={chipDraft.len} placeholder={"2.00"} onKey={onKey} onChange={(event) => setDraft({ len: event.target.value })} />}{<Field label={"\u0627\u0644\u0639\u0631\u0636 (\u0645)"} value={chipDraft.wid} placeholder={"1.50"} onKey={onKey} onChange={(event) => setDraft({ wid: event.target.value })} />}{<Field label={active === "dig" ? "\u0627\u0644\u0639\u0645\u0642 (\u0645)" : "\u0627\u0644\u0627\u0631\u062A\u0641\u0627\u0639 (\u0645)"} value={chipDraft.hgt} placeholder={"0.40"} onKey={onKey} onChange={(event) => setDraft({ hgt: event.target.value })} />}</div>}{<div className={"hz-extra"}>{<Field label={"\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0644\u0644\u0628\u0646\u062F (\u062C.\u0645)"} value={chipDraft.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => setDraft({ price: event.target.value })} />}{<Field label={active === "dig" ? "\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 (\u062C.\u0645)" : "\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 \u0628\u062F\u0644 \u0627\u0644\u062E\u0644\u0637\u0629 (\u062C.\u0645)"} value={section.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ price: event.target.value }, false)} />}{<Field label={active === "dig" ? "\u0645\u0639\u0627\u0645\u0644 \u0627\u0644\u0627\u0646\u062A\u0641\u0627\u0634 %" : "\u0645\u0639\u0627\u0645\u0644 \u0627\u0644\u062F\u0645\u0643 %"} value={section.factor} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ factor: event.target.value }, false)} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 (\u062C.\u0645)"} value={section.labor} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ labor: event.target.value }, false)} />}{<span className={"hz-hint"}>السعر والمصنعية على المتر المكعب، والمعامل اختياري وبيتحسب عليه السعر والمصنعية.</span>}</div>}</Fragment>}{active === "finishing" && <Fragment>{<div className={"hz-block"}>{<span className={"hz-label"}>البند</span>}{<Chips items={FINISH_BANDS} value={chipDraft.band} label={"\u0627\u0644\u0628\u0646\u062F"} onPick={(id) => setDraft({ band: id })} />}{<span className={"hz-unitnote"}>{finishBand(chipDraft.band).unit === "m2" ? "\u0627\u0644\u0648\u062D\u062F\u0629: \u0645\xB2 \xB7 \u0627\u0644\u0643\u0645\u064A\u0629 = \u0627\u0644\u0639\u062F\u062F \xD7 \u0627\u0644\u0637\u0648\u0644 \xD7 \u0627\u0644\u0639\u0631\u0636" : "\u0627\u0644\u0648\u062D\u062F\u0629: \u0639\u062F\u062F \xB7 \u0627\u0644\u0643\u0645\u064A\u0629 = \u0627\u0644\u0639\u062F\u062F\u060C \u0648\u0627\u0644\u0645\u0642\u0627\u0633 \u0627\u062E\u062A\u064A\u0627\u0631\u064A \u0644\u0644\u0648\u0635\u0641"}</span>}</div>}{<div className={finishBand(chipDraft.band).unit === "m2" ? "hz-fields hz-fields-3" : "hz-fields"}>{<Field label={"\u0627\u0644\u0639\u062F\u062F"} value={chipDraft.count} placeholder={finishBand(chipDraft.band).unit === "m2" ? "1" : "5"} mode={"numeric"} onKey={onKey} onChange={(event) => setDraft({ count: event.target.value })} />}{<Field label={finishBand(chipDraft.band).unit === "m2" ? "\u0627\u0644\u0637\u0648\u0644 (\u0645)" : "\u0627\u0644\u0637\u0648\u0644 (\u0645) \u0627\u062E\u062A\u064A\u0627\u0631\u064A"} value={chipDraft.len} placeholder={"3.00"} onKey={onKey} onChange={(event) => setDraft({ len: event.target.value })} />}{<Field label={finishBand(chipDraft.band).unit === "m2" ? "\u0627\u0644\u0639\u0631\u0636 (\u0645)" : "\u0627\u0644\u0639\u0631\u0636 (\u0645) \u0627\u062E\u062A\u064A\u0627\u0631\u064A"} value={chipDraft.wid} placeholder={"2.50"} onKey={onKey} onChange={(event) => setDraft({ wid: event.target.value })} />}</div>}{<div className={"hz-extra"}>{<Field label={finishBand(chipDraft.band).unit === "m2" ? "\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 (\u062C.\u0645)" : "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629 (\u062C.\u0645)"} value={chipDraft.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => setDraft({ price: event.target.value })} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0631\u0628\u0639 (\u062C.\u0645)"} value={section.labor} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ labor: event.target.value }, false)} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0639\u062F\u062F / \u0627\u0644\u0646\u0642\u0637\u0629 (\u062C.\u0645)"} value={section.laborCount} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ laborCount: event.target.value }, false)} />}{<Field label={"\u0647\u0627\u0644\u0643 % (\u0645\u0633\u0627\u062D\u0627\u062A)"} value={section.wastage} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ wastage: event.target.value }, false)} />}{<span className={"hz-hint"}>السعر اختياري، ومفيش أي تكلفة لحد ما تكتبه. والهالك بيتحسب على بنود المساحات بس، مش على الأبواب والشبابيك.</span>}</div>}</Fragment>}{active === "elec" && <Fragment>{<div className={"hz-block"}>{<span className={"hz-label"}>البند</span>}{<Chips items={ELEC_BANDS} value={chipDraft.band} label={"\u0627\u0644\u0628\u0646\u062F"} onPick={(id) => setDraft({ band: id })} />}{<span className={"hz-unitnote"}>{elecBand(chipDraft.band).unit === "m" ? "\u0627\u0644\u0648\u062D\u062F\u0629: \u0645.\u0637 \xB7 \u0627\u0644\u0643\u0645\u064A\u0629 = \u0627\u0644\u0639\u062F\u062F \xD7 \u0627\u0644\u0637\u0648\u0644\u060C \u0648\u0627\u0644\u0642\u0637\u0631 \u0623\u0648 \u0627\u0644\u0645\u0642\u0627\u0633 \u0645\u0637\u0644\u0648\u0628" : "\u0627\u0644\u0648\u062D\u062F\u0629: \u0639\u062F\u062F \xB7 \u0627\u0644\u0643\u0645\u064A\u0629 = \u0627\u0644\u0639\u062F\u062F\u060C \u0648\u0627\u0644\u0633\u0639\u0631 \u0644\u0644\u0642\u0637\u0639\u0629"}</span>}</div>}{<div className={elecBand(chipDraft.band).unit === "m" ? "hz-fields" : "hz-fields is-single"}>{<Field label={elecBand(chipDraft.band).unit === "m" ? "\u0627\u0644\u0639\u062F\u062F (\u0645\u0633\u0627\u0631\u0627\u062A)" : "\u0627\u0644\u0639\u062F\u062F"} value={chipDraft.count} placeholder={elecBand(chipDraft.band).unit === "m" ? "1" : "4"} mode={"numeric"} onKey={onKey} onChange={(event) => setDraft({ count: event.target.value })} />}{elecBand(chipDraft.band).unit === "m" && <Fragment>{<Field label={"\u0627\u0644\u0637\u0648\u0644 (\u0645)"} value={chipDraft.len} placeholder={"12.00"} onKey={onKey} onChange={(event) => setDraft({ len: event.target.value })} />}{<Field label={"\u0642\u0637\u0631 \u0627\u0644\u0645\u0627\u0633\u0648\u0631\u0629 \u0623\u0648 \u0645\u0642\u0627\u0633 \u0627\u0644\u0633\u0644\u0643"} value={chipDraft.size} placeholder={"1/2 \u0628\u0648\u0635\u0629 \u0623\u0648 3 \xD7 2.5 \u0645\u0645\xB2"} mode={"text"} wide bold big onKey={onKey} onChange={(event) => setDraft({ size: event.target.value })} />}</Fragment>}</div>}{<div className={"hz-extra"}>{<Field label={elecBand(chipDraft.band).unit === "m" ? "\u0633\u0639\u0631 \u0627\u0644\u0645\u062A\u0631 (\u062C.\u0645)" : "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629 (\u062C.\u0645)"} value={chipDraft.price} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => setDraft({ price: event.target.value })} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0637\u0648\u0644\u064A (\u062C.\u0645)"} value={section.labor} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ labor: event.target.value }, false)} />}{<Field label={"\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0646\u0642\u0637\u0629 (\u062C.\u0645)"} value={section.laborCount} placeholder={"\u0627\u062E\u062A\u064A\u0627\u0631\u064A"} onKey={onKey} onChange={(event) => updateSection({ laborCount: event.target.value }, false)} />}{<Field label={"\u0647\u0627\u0644\u0643 % (\u0645\u0648\u0627\u0633\u064A\u0631 \u0648\u0623\u0633\u0644\u0627\u0643)"} value={section.wastage} placeholder={"0"} onKey={onKey} onChange={(event) => updateSection({ wastage: event.target.value }, false)} />}{<span className={"hz-hint"}>السعر اختياري، ومفيش أي تكلفة لحد ما تكتبه. والهالك بيتحسب على المواسير والأسلاك بس، مش على النقط والقطع.</span>}</div>}</Fragment>}{<div className={"hz-live"} aria-live={"polite"}>{<span className={"hz-live-line"}>{liveQty !== null ? <Fragment>كمية السطر ده {<b>{<Num value={liveQty} digits={liveDigits} />}{<Unit>{liveUnit}</Unit>}</b>}</Fragment> : "\u0627\u0643\u062A\u0628 \u0627\u0644\u0623\u0631\u0642\u0627\u0645\u060C \u0648\u0627\u0644\u0643\u0645\u064A\u0629 \u0628\u062A\u0638\u0647\u0631 \u0647\u0646\u0627"}</span>}{liveCost !== null && <span className={"hz-live-line"}>تكلفته {<b>{<Money value={liveCost} />}{<Unit>ج.م</Unit>}</b>}</span>}{<span className={"hz-live-total"}>إجمالي القسم {<b>{<Money value={sum.cost} />}{<Unit>ج.م</Unit>}</b>}</span>}{<span className={"hz-live-total"}>الإجمالي العام {<b>{<Money value={grand.cost} />}{<Unit>ج.م</Unit>}</b>}</span>}</div>}{<FileButton variant={"secondary"} onClick={addLine}>أضف السطر للقوس</FileButton>}{notice && <p className={"hz-error"} role={"alert"}>{notice}</p>}</div>}</div>;
-      })}</div>}{<Caption>دوس على أي قوس عشان تكتب فيه، والأرقام بتتحفظ على حسابك.</Caption>}{<div className={"hz-actions"}>{<FileButton variant={"secondary"} onClick={addBracket}>+ قوس جديد</FileButton>}{<FileButton variant={"primary"} onClick={showTotal}>= الجمع النهائي</FileButton>}</div>}{<div className={"hz-actions hz-actions-quiet"}>{<FileButton variant={"ghost"} onClick={undo} disabled={!history.length}>تراجع</FileButton>}{<FileButton variant={"ghost"} onClick={askClear}>{confirmClear ? "\u0645\u062A\u0623\u0643\u062F\u061F \u0627\u0645\u0633\u062D \u0627\u0644\u0642\u0633\u0645" : "\u0645\u0633\u062D \u0627\u0644\u0642\u0633\u0645"}</FileButton>}</div>}</Group>}{showResult && grand.lines > 0 && <Group label={"\u0627\u0644\u062A\u0642\u0631\u064A\u0631"} heading={"\u0627\u0644\u062C\u0645\u0639 \u0627\u0644\u0646\u0647\u0627\u0626\u064A"}>{<div className={"hz-result"} ref={resultRef}>{<div className={"hz-result-head"}>{<span className={"hz-result-title"}>إجمالي الأقسام</span>}{<span className={"hz-company hz-company-report"}>{COMPANY}</span>}{<button type={"button"} className={"hz-del"} onClick={() => setShowResult(false)} aria-label={"\u0642\u0641\u0644 \u0627\u0644\u0646\u062A\u064A\u062C\u0629"}>×</button>}</div>}{<p className={"hz-result-owner"}>{<bdi dir={"rtl"} className={"hz-sign"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}{<span className={"hz-result-date"}>{todayLabel()}</span>}</p>}{<div className={"hz-result-total"}>{<span className={"hz-result-money"}>{<Money value={grand.cost} />}{<span className={"hz-result-unit"}>ج.م</span>}</span>}{<span className={"hz-result-sub"}>{grand.lines ? `${countPhrase(grand.sections, {
+      })}</div>}{<Caption>دوس على أي قوس عشان تكتب فيه، والأرقام بتتحفظ على حسابك.</Caption>}{<div className={"hz-actions"}>{<FileButton variant={"secondary"} onClick={addBracket}>+ قوس جديد</FileButton>}{<FileButton variant={"primary"} onClick={showTotal}>= الجمع النهائي</FileButton>}</div>}{<div className={"hz-actions hz-actions-quiet"}>{<FileButton variant={"ghost"} onClick={undo} disabled={!history.length}>تراجع</FileButton>}{<FileButton variant={"ghost"} onClick={askClear}>{confirmClear ? "\u0645\u062A\u0623\u0643\u062F\u061F \u0627\u0645\u0633\u062D \u0627\u0644\u0642\u0633\u0645" : "\u0645\u0633\u062D \u0627\u0644\u0642\u0633\u0645"}</FileButton>}</div>}</Group>}{showResult && grand.lines > 0 && <Group label={"\u0627\u0644\u062A\u0642\u0631\u064A\u0631"} heading={"\u0627\u0644\u062C\u0645\u0639 \u0627\u0644\u0646\u0647\u0627\u0626\u064A"}>{<div className={"hz-result"} ref={resultRef}>{<div className={"hz-result-head"}>{<span className={"hz-result-title"}>إجمالي الأقسام</span>}{<span className={"hz-company hz-company-report"}>{COMPANY}</span>}{<button type={"button"} className={"hz-del"} onClick={() => setShowResult(false)} aria-label={"\u0642\u0641\u0644 \u0627\u0644\u0646\u062A\u064A\u062C\u0629"}>×</button>}</div>}{project && <p className={"hz-result-project"}>{`المشروع: ${project.name}`}</p>}{<p className={"hz-result-owner"}>{<bdi dir={"rtl"} className={"hz-sign"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}{<span className={"hz-result-date"}>{todayLabel()}</span>}</p>}{<div className={"hz-result-total"}>{<span className={"hz-result-money"}>{<Money value={grand.cost} />}{<span className={"hz-result-unit"}>ج.م</span>}</span>}{<span className={"hz-result-sub"}>{grand.lines ? `${countPhrase(grand.sections, {
           one: "\u0642\u0633\u0645 \u0648\u0627\u062D\u062F",
           two: "\u0642\u0633\u0645\u064A\u0646",
           few: "\u0623\u0642\u0633\u0627\u0645",

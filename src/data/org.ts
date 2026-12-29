@@ -1,0 +1,67 @@
+// The company API: the owner's overview and the member lifecycle. Every call
+// goes through row level security or a security-definer function that checks the
+// caller owns the company, so the browser never holds a privileged key.
+
+import { supabase, isConfigured } from './supabase';
+
+export interface OrgMember {
+  user_id: string;
+  email: string;
+  role: 'owner' | 'member';
+  created_at: string;
+  disabled_at: string | null;
+  last_sign_in_at: string | null;
+  projects: number;
+}
+
+export interface OrgProject {
+  id: string;
+  name: string;
+  owner_id: string;
+  owner_email: string;
+  created_at: string;
+  updated_at: string;
+  total: number;
+  lines: number;
+}
+
+export interface OrgOverview {
+  org: { id: string; name: string };
+  members: OrgMember[];
+  projects: OrgProject[];
+}
+
+function client() {
+  if (!supabase || !isConfigured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  return supabase;
+}
+
+export async function fetchOrgOverview(): Promise<OrgOverview> {
+  const { data, error } = await client().rpc('org_overview');
+  if (error) throw error;
+  return data as OrgOverview;
+}
+
+export async function createMember(email: string, password: string) {
+  const { data, error } = await client().rpc('admin_create_member', { p_email: email, p_password: password });
+  if (error) throw new Error(error.message || 'تعذر إنشاء الحساب');
+  return data as { user_id: string; email: string };
+}
+
+export async function setMemberPassword(userId: string, password: string) {
+  const { data, error } = await client().rpc('admin_set_member_password', { p_user_id: userId, p_password: password });
+  if (error) throw new Error(error.message || 'تعذر تغيير كلمة السر');
+  return data;
+}
+
+export async function setMemberDisabled(userId: string, disabled: boolean) {
+  const { data, error } = await client().rpc('admin_set_member_disabled', { p_user_id: userId, p_disabled: disabled });
+  if (error) throw new Error(error.message || 'تعذر تغيير حالة الحساب');
+  return data;
+}
+
+export async function deleteMember(userId: string, keepProjects: boolean) {
+  const { data, error } = await client().rpc('admin_delete_member', { p_user_id: userId, p_keep_projects: keepProjects });
+  if (error) throw new Error(error.message || 'تعذر حذف الحساب');
+  return data;
+}

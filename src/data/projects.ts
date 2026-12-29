@@ -39,8 +39,12 @@ export async function loadProjectDoc(projectId: string): Promise<WireDoc> {
   return data as WireDoc;
 }
 
-export async function saveProjectDoc(projectId: string, wire: Omit<WireDoc, 'project'> & { project: WireDoc['project'] }): Promise<void> {
-  const { error } = await client().rpc('save_project_doc', { p_project_id: projectId, p_doc: wire });
+export async function saveProjectDoc(
+  projectId: string,
+  wire: Omit<WireDoc, 'project'> & { project: WireDoc['project'] },
+  total = 0,
+): Promise<void> {
+  const { error } = await client().rpc('save_project_doc', { p_project_id: projectId, p_doc: wire, p_total: total });
   if (error) throw error;
 }
 
