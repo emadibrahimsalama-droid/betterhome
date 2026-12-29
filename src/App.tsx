@@ -3,6 +3,7 @@ import { ICON_DATA_URI } from './lib/icon';
 import { BRAND } from './brand';
 import { useAuth } from './auth/AuthProvider';
 import { useTakeoffProject } from './data/useTakeoffProject';
+import { ProjectsBar } from './components/ProjectsBar';
 import {
     Callout, Caption, Closing, FileButton, FileCard, Group, Header, Paragraph,
 } from './ui/FileKit';
@@ -384,7 +385,10 @@ function Chips({ items, value, onPick, label }) {
 export function App() {
   useAppMetas();
   const { user, signOut } = useAuth();
-  const { data, setData, status: syncStatus, error: syncError, savedAt } = useTakeoffProject(EMPTY);
+  const {
+    data, setData, status: syncStatus, error: syncError, savedAt,
+    project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent,
+  } = useTakeoffProject(EMPTY);
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   const [notice, setNotice] = useState("");
   const [showResult, setShowResult] = useState(false);
@@ -788,7 +792,7 @@ export function App() {
   const liveDigits = pending.kind === "ready" ? lineDigits(active, pending.line) : 0;
   const chipDraft = draft;
   const reportActions = <div className={"hz-result-actions"}>{<FileButton variant={"primary"} onClick={downloadPdf} disabled={busy === "pdf"}>{busy === "pdf" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0640 PDF..." : "\u062A\u062D\u0645\u064A\u0644 PDF"}</FileButton>}{<FileButton variant={"primary"} onClick={downloadXlsx} disabled={busy === "xlsx"}>{busy === "xlsx" ? "\u0628\u062C\u0647\u0632 \u0627\u0644\u0625\u0643\u0633\u0644..." : "\u062A\u062D\u0645\u064A\u0644 Excel"}</FileButton>}{<FileButton variant={"secondary"} onClick={copyReport}>انسخ التقرير</FileButton>}{<FileButton variant={"ghost"} onClick={() => setShowText((open) => !open)}>{showText ? "\u0627\u0642\u0641\u0644 \u0627\u0644\u0646\u0635" : "\u0623\u0648 \u0639\u0644\u0645 \u0639\u0644\u0649 \u0627\u0644\u0646\u0635"}</FileButton>}</div>;
-  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
+  return <FileCard lang={"ar"} dir={"rtl"}>{<div className={"hz-logo"}>{<img src={BRAND.logo} alt={BRAND.logoAlt} width={360} height={226} />}</div>}{<div className={"hz-account"}>{<span className={"hz-account-mail"} dir={"ltr"}>{user ? user.email : ""}</span>}{<span className={"hz-account-state"}>{syncStatus === "saving" ? "بيتحفظ..." : syncStatus === "error" ? "الحفظ مش شغال دلوقتي" : savedAt ? "محفوظ على حسابك" : ""}</span>}{<button type={"button"} className={"hz-account-out"} onClick={() => void signOut()}>خروج</button>}</div>}{<ProjectsBar projects={projects} current={project} disabled={syncStatus === "loading"} onOpen={(id) => void switchProject(id)} onNew={(name) => void createNewProject(name)} onRename={(name) => void renameCurrent(name)} onDelete={() => void deleteCurrent()} />}{<Header title={APP_TITLE} fact={grand.cost > 0 ? `${money(grand.cost)} \u062C.\u0645` : void 0} factKnown={grand.cost > 0} intro={<Fragment>{<span className={"hz-company"}>{COMPANY}</span>}{<span className={"hz-byline"}>{<bdi dir={"rtl"}>{OWNER}</bdi>}{<bdi dir={"ltr"} className={"hz-phone"}>{OWNER_PHONE}</bdi>}</span>}برنامج واحد لستة بنود: حفر وإحلال وحديد وخرسانة وكهرباء وسباكة وتشطيبات. كل قسم بوحدته وبأقواسه، وعلامة = بتجمع الأقسام كلها في تقرير واحد بإجمالي عام.</Fragment>} />}{<Group label={"\u0627\u0644\u0642\u0633\u0645"} heading={sectionDef(active).title}>{<div className={"hz-tabs"} role={"tablist"} aria-label={"\u0627\u0644\u0623\u0642\u0633\u0627\u0645"}>{SECTIONS.map((item) => {
         const count = liveNorm[item.id].brackets.reduce(
           (total, bracket) => total + (bracket.lines || []).length,
           0

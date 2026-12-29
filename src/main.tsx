@@ -5,8 +5,10 @@ import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { LoginScreen } from './auth/LoginScreen';
 import { App } from './App';
 import { BRAND } from './brand';
+import { registerServiceWorker } from './pwa';
 
 document.title = BRAND.title;
+registerServiceWorker();
 
 function Gate() {
   const { user, loading } = useAuth();

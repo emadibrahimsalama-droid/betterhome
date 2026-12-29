@@ -985,3 +985,17 @@ body {
 .hz-account-mail { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; text-align: left; }
 .hz-account-state { color: #1f6f4a; }
 .hz-account-out { background: none; border: 0; padding: 2px 6px; color: #8a6b52; text-decoration: underline; font: inherit; cursor: pointer; }
+
+/* ---- project switcher (account strip) ---- */
+.hz-projects { margin: -6px 0 12px; font-size: 12.5px; }
+.hz-projects-row { display: flex; align-items: center; gap: 8px; }
+.hz-projects-select { flex: 1; min-width: 0; border: 1px solid #ded7d1; border-radius: 9px; background: #fdfbf9; color: #2A1810; padding: 7px 8px; font: inherit; }
+.hz-projects-link { background: none; border: 0; padding: 2px 4px; color: #8a6b52; text-decoration: underline; font: inherit; cursor: pointer; white-space: nowrap; }
+.hz-projects-panel { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #eee6df; border-radius: 11px; background: #fdfbf9; }
+.hz-projects-field { display: flex; align-items: center; gap: 8px; }
+.hz-projects-input { flex: 1; min-width: 0; border: 1px solid #ded7d1; border-radius: 9px; padding: 7px 8px; font: inherit; color: #2A1810; background: #fff; }
+.hz-projects-btn { border: 1px solid #d9cfc6; background: #fff; color: #2A1810; border-radius: 9px; padding: 7px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+.hz-projects-btn.is-quiet { color: #8a6b52; }
+.hz-projects-btn.is-danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+.hz-projects-note { flex: 1; color: #b3261e; }
+.hz-projects-danger { justify-content: flex-start; }

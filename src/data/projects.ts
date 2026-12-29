@@ -49,6 +49,11 @@ export async function renameProject(projectId: string, name: string): Promise<vo
   if (error) throw error;
 }
 
+export async function deleteProject(projectId: string): Promise<void> {
+  const { error } = await client().from('projects').delete().eq('id', projectId);
+  if (error) throw error;
+}
+
 export async function archiveProject(projectId: string): Promise<void> {
   const { error } = await client().from('projects').update({ status: 'archived' }).eq('id', projectId);
   if (error) throw error;

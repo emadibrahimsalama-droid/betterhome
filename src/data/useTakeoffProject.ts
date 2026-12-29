@@ -4,10 +4,21 @@
 // Supabase on sign-in, keeps a copy on the device for an instant start and for
 // offline use, and writes changes back on a short debounce. It never reports
 // "saved" unless the database accepted the write.
+//
+// It also owns which project is open: a user can keep several takeoffs side by
+// side, and every switch flushes what is pending before it moves.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isConfigured } from './supabase';
-import { createProject, loadProjectDoc, listProjects, saveProjectDoc, type ProjectSummary } from './projects';
+import {
+  createProject,
+  deleteProject,
+  loadProjectDoc,
+  listProjects,
+  renameProject,
+  saveProjectDoc,
+  type ProjectSummary,
+} from './projects';
 import { fromWire, toWire, type AppDoc } from './doc';
 import { useAuth } from '../auth/AuthProvider';
 
@@ -19,12 +30,18 @@ export interface ProjectState {
   status: SyncStatus;
   error: string | null;
   project: ProjectSummary | null;
+  projects: ProjectSummary[];
   savedAt: string | null;
   reload: () => Promise<void>;
+  switchProject: (id: string) => Promise<void>;
+  createNewProject: (name: string) => Promise<void>;
+  renameCurrent: (name: string) => Promise<void>;
+  deleteCurrent: () => Promise<void>;
 }
 
 const PROJECT_KEY = 'hasr-shamel.project';
 const LOCAL_KEY = 'unified-takeoff.v1';
+const NEW_PROJECT_NAME = 'مشروع جديد';
 
 export function useTakeoffProject(initial: AppDoc): ProjectState {
   const { user } = useAuth();
@@ -32,23 +49,67 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
   const [status, setStatus] = useState<SyncStatus>(isConfigured ? 'loading' : 'local');
   const [error, setError] = useState<string | null>(null);
   const [project, setProject] = useState<ProjectSummary | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
   const hydrated = useRef(false);
   const lastSent = useRef<string>('');
   const timer = useRef<number | null>(null);
+  const pending = useRef<(() => Promise<void>) | null>(null);
   const projectRef = useRef<ProjectSummary | null>(null);
+  const dataRef = useRef<AppDoc>(data);
 
   const setData = useCallback((next: AppDoc | ((prev: AppDoc) => AppDoc)) => {
     setDataState((prev) => {
       const value = typeof next === 'function' ? (next as (p: AppDoc) => AppDoc)(prev) : next;
+      dataRef.current = value;
       writeLocal(value);
       return value;
     });
   }, []);
 
+  /** write whatever is pending right now, so a switch cannot lose it */
+  const flush = useCallback(async () => {
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const run = pending.current;
+    pending.current = null;
+    if (run) await run();
+  }, []);
+
+  const openProject = useCallback(
+    async (summary: ProjectSummary, local: AppDoc) => {
+      window.localStorage.setItem(PROJECT_KEY, summary.id);
+      projectRef.current = summary;
+      setProject(summary);
+      setStatus('loading');
+      const wire = await loadProjectDoc(summary.id);
+      const remote = fromWire(wire);
+      const remoteHasData =
+        remote && Object.values(remote).some((section: any) => section?.brackets?.some((b: any) => b.lines?.length));
+      const next = remoteHasData ? remote! : local;
+      hydrated.current = false;
+      setDataState(next);
+      dataRef.current = next;
+      writeLocal(next);
+      lastSent.current = JSON.stringify(toWire(next, summary as any));
+      setSavedAt(summary.updated_at ?? null);
+      hydrated.current = true;
+      setStatus('saved');
+    },
+    [],
+  );
+
+  const refreshProjects = useCallback(async () => {
+    const list = await listProjects();
+    setProjects(list);
+    return list;
+  }, []);
+
   const hydrate = useCallback(
-    async (userId: string) => {
+    async (_userId: string) => {
       if (!isConfigured) {
         setStatus('local');
         return;
@@ -56,61 +117,50 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
       setStatus('loading');
       setError(null);
       try {
-        const projects = await listProjects();
+        let list = await refreshProjects();
         const stored = window.localStorage.getItem(PROJECT_KEY);
-        let chosen = projects.find((item) => item.id === stored) || projects[0];
+        let chosen = list.find((item) => item.id === stored) || list[0];
         if (!chosen) {
           const id = await createProject('مشروعي');
-          chosen = { id, name: 'مشروعي', client: null, status: 'active', updated_at: new Date().toISOString() };
+          list = await refreshProjects();
+          chosen = list.find((item) => item.id === id)!;
         }
-        window.localStorage.setItem(PROJECT_KEY, chosen.id);
-        projectRef.current = chosen;
-        setProject(chosen);
-
-        const wire = await loadProjectDoc(chosen.id);
-        const remote = fromWire(wire);
-        const local = readLocal(initial);
-        // A brand-new cloud project takes whatever this device already has;
-        // otherwise the cloud wins and the local copy is just a cache.
-        const remoteHasData = remote && Object.values(remote).some((section: any) => section?.brackets?.some((b: any) => b.lines?.length));
-        const next = remoteHasData ? remote! : local;
-        hydrated.current = false;
-        setDataState(next);
-        writeLocal(next);
-        lastSent.current = JSON.stringify(toWire(next, chosen as any));
-        setSavedAt(chosen.updated_at ?? null);
-        hydrated.current = true;
-        setStatus('saved');
+        await openProject(chosen, readLocal(initial));
       } catch (err: any) {
         setError(String(err?.message || err));
         setStatus('error');
         hydrated.current = true;
       }
     },
-    [initial],
+    [initial, openProject, refreshProjects],
   );
 
   useEffect(() => {
     if (!user) {
       hydrated.current = false;
-      setStatus(isConfigured ? 'local' : 'local');
+      setStatus('local');
+      setProjects([]);
+      setProject(null);
+      projectRef.current = null;
       return;
     }
     void hydrate(user.id);
   }, [user, hydrate]);
 
-  // write-behind
+  // write-behind, pinned to the project that was open when the change happened
   useEffect(() => {
     if (!user || !hydrated.current || !projectRef.current) return;
-    const wire = toWire(data, projectRef.current as any);
+    const target = projectRef.current;
+    const wire = toWire(data, target as any);
     const serialised = JSON.stringify(wire);
     if (serialised === lastSent.current) return;
 
     if (timer.current) window.clearTimeout(timer.current);
     setStatus('saving');
-    timer.current = window.setTimeout(async () => {
+
+    const run = async () => {
       try {
-        await saveProjectDoc(projectRef.current!.id, wire);
+        await saveProjectDoc(target.id, wire);
         lastSent.current = serialised;
         setSavedAt(new Date().toISOString());
         setStatus('saved');
@@ -118,7 +168,15 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
       } catch (err: any) {
         setError(String(err?.message || err));
         setStatus('error');
+        throw err;
       }
+    };
+
+    pending.current = run;
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      pending.current = null;
+      void run().catch(() => {});
     }, 700);
 
     return () => {
@@ -130,7 +188,100 @@ export function useTakeoffProject(initial: AppDoc): ProjectState {
     if (user) await hydrate(user.id);
   }, [user, hydrate]);
 
-  return { data, setData, status, error, project, savedAt, reload };
+  const switchProject = useCallback(
+    async (id: string) => {
+      if (projectRef.current?.id === id) return;
+      setError(null);
+      try {
+        await flush();
+        const list = projects.length ? projects : await refreshProjects();
+        const chosen = list.find((item) => item.id === id);
+        if (!chosen) throw new Error('project not found');
+        await openProject(chosen, readLocal(initial));
+      } catch (err: any) {
+        setError(String(err?.message || err));
+        setStatus('error');
+      }
+    },
+    [flush, initial, openProject, projects, refreshProjects],
+  );
+
+  const createNewProject = useCallback(
+    async (name: string) => {
+      setError(null);
+      try {
+        await flush();
+        const id = await createProject(name.trim() || NEW_PROJECT_NAME);
+        const list = await refreshProjects();
+        const chosen = list.find((item) => item.id === id);
+        if (chosen) await openProject(chosen, {});
+      } catch (err: any) {
+        setError(String(err?.message || err));
+        setStatus('error');
+      }
+    },
+    [flush, openProject, refreshProjects],
+  );
+
+  const renameCurrent = useCallback(
+    async (name: string) => {
+      const current = projectRef.current;
+      const clean = name.trim();
+      if (!current || !clean || clean === current.name) return;
+      setError(null);
+      try {
+        await renameProject(current.id, clean);
+        const renamed = { ...current, name: clean };
+        projectRef.current = renamed;
+        setProject(renamed);
+        await refreshProjects();
+      } catch (err: any) {
+        setError(String(err?.message || err));
+      }
+    },
+    [refreshProjects],
+  );
+
+  const deleteCurrent = useCallback(async () => {
+    const current = projectRef.current;
+    if (!current) return;
+    setError(null);
+    try {
+      await flush();
+      await deleteProject(current.id);
+      hydrated.current = false;
+      projectRef.current = null;
+      setProject(null);
+      const list = await refreshProjects();
+      const next = list[0];
+      if (next) {
+        await openProject(next, {});
+      } else {
+        const id = await createProject('مشروعي');
+        const fresh = await refreshProjects();
+        const chosen = fresh.find((item) => item.id === id);
+        if (chosen) await openProject(chosen, {});
+      }
+    } catch (err: any) {
+      setError(String(err?.message || err));
+      setStatus('error');
+    }
+  }, [flush, openProject, refreshProjects]);
+
+  return {
+    data,
+    setData,
+    status,
+    error,
+    project,
+    projects,
+    savedAt,
+    reload,
+    switchProject,
+    createNewProject,
+    renameCurrent,
+    deleteCurrent,
+  };
 }
 
 function readLocal(fallback: AppDoc): AppDoc {
