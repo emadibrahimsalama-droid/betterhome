@@ -2,7 +2,7 @@
 // stores. The app keeps its own shape; this module is the only place that
 // knows about tables.
 
-export const SECTION_ORDER = ['dig', 'fill', 'rebar', 'concrete', 'elec', 'finishing'] as const;
+export const SECTION_ORDER = ['grid', 'dig', 'fill', 'rebar', 'concrete', 'elec', 'finishing'] as const;
 export type SectionId = (typeof SECTION_ORDER)[number];
 
 export interface WireBracket {

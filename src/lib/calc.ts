@@ -3,6 +3,7 @@
 // verified statement-for-statement against it.
 
 export const SECTIONS = [
+  { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
   { id: "dig", label: "\u062D\u0641\u0631", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631", unit: "\u0645\u00B3" },
   { id: "fill", label: "\u0625\u062D\u0644\u0627\u0644", title: "\u062D\u0635\u0631 \u0627\u0644\u0625\u062D\u0644\u0627\u0644", unit: "\u0645\u00B3" },
   { id: "rebar", label: "\u062D\u062F\u064A\u062F", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u062F\u064A\u062F", unit: "\u0643\u062C\u0645" },
@@ -304,7 +305,76 @@ export function bracketTotals(section, bracket, s) {
   }
   return { qty, cost, priced, lines: lines.length };
 }
+export function gridCalc(data) {
+  const d = data || {};
+  const readings = String(d.readings || "")
+    .split(/[^0-9.]+/)
+    .map((piece) => Number(piece))
+    .filter((value) => Number.isFinite(value));
+  const count = readings.length;
+  const sum = readings.reduce((total, value) => total + value, 0);
+  const avg = count ? sum / count : 0;
+  const level = parseNum(d.level);
+  const area = parseNum(d.area) || 0;
+  const depth = Number.isFinite(level) && count ? avg - level : 0;
+  const cut = depth > 0 ? depth * area : 0;
+  const factor = pct(parseNum(d.factor) || 0);
+  const buy = cut * (1 + factor / 100);
+  const price = priceNum(parseNum(d.price) || 0);
+  const labor = priceNum(parseNum(d.labor) || 0);
+  const cost = buy * price;
+  const laborCost = buy * labor;
+  return {
+    count,
+    sum,
+    avg,
+    level: Number.isFinite(level) ? level : null,
+    area,
+    depth,
+    cut,
+    factor,
+    buy,
+    price,
+    labor,
+    cost,
+    laborCost,
+    total: cost + laborCost
+  };
+}
+export function gridSummary(data) {
+  const g = gridCalc(data);
+  const s = settingsOf("grid", data);
+  return {
+    settings: s,
+    grid: g,
+    lines: g.buy > 0 ? 1 : 0,
+    cost: g.total,
+    priced: g.buy > 0 && (g.price > 0 || g.labor > 0) ? 1 : 0,
+    usedBrackets: 0,
+    kg: 0,
+    tons: 0,
+    bars: 0,
+    metres: 0,
+    cut: g.cut,
+    buy: g.buy,
+    pieces: 0,
+    areaCut: 0,
+    areaBuy: 0,
+    count: g.count,
+    metresCut: 0,
+    metresBuy: 0,
+    totalQty: g.buy,
+    typedQty: false,
+    ownQty: 0,
+    ownCost: 0,
+    unitPrice: g.buy > 0 ? g.total / g.buy : 0,
+    labor: g.labor,
+    laborQty: g.buy,
+    laborCost: g.laborCost
+  };
+}
 export function sectionSummary(section, data) {
+  if (section === "grid") return gridSummary(data);
   const s = settingsOf(section, data);
   const brackets = data && data.brackets || [];
   const sum = {
@@ -430,7 +500,7 @@ export function sectionHeadline(section, sum) {
   if (section === "concrete") {
     return [{ t: fmt(sum.totalQty || sum.buy), ltr: true }, { t: "\u0645\xB3" }];
   }
-  if (section === "dig" || section === "fill") {
+  if (section === "dig" || section === "fill" || section === "grid") {
     return [{ t: fmt(sum.buy), ltr: true }, { t: "\u0645\xB3" }];
   }
   if (section === "finishing") {
@@ -548,6 +618,14 @@ export function sectionGroups(section, data) {
 export function sectionNotes(section, sum) {
   const notes = [];
   const waste = sum.settings.wastage;
+  if (section === "grid") {
+    const g = sum.grid || gridCalc({});
+    notes.push(`\u0639\u062F\u062F \u0627\u0644\u0642\u0631\u0627\u0621\u0627\u062A: ${fmt(g.count, 0)} \u0642\u0631\u0627\u0621\u0629\u060C \u0648\u0645\u062C\u0645\u0648\u0639\u0647\u0627 ${fmt(g.sum, 3)} \u0645.`);
+    notes.push(`\u0627\u0644\u0645\u062A\u0648\u0633\u0637 ${fmt(g.avg, 3)} \u0645\u060C \u0648\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062D\u0641\u0631 ${g.level === null ? "\u0645\u0634 \u0645\u062D\u062F\u062F" : fmt(g.level, 3) + " \u0645"}.`);
+    notes.push(`\u0639\u0645\u0642 \u0627\u0644\u062D\u0641\u0631 ${fmt(Math.max(g.depth, 0), 3)} \u0645 \xD7 \u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 2)} \u0645\xB2 = ${fmt(g.cut)} \u0645\xB3\u060C \u0648\u0628\u0639\u062F \u0627\u0644\u0627\u0646\u062A\u0641\u0627\u0634 ${fmt(g.factor, 0)}% \u0628\u0642\u0649 ${fmt(g.buy)} \u0645\xB3.`);
+    if (g.depth < 0) notes.push("\u0627\u0644\u0645\u0646\u0633\u0648\u0628 \u0623\u0639\u0644\u0649 \u0645\u0646 \u0627\u0644\u0645\u062A\u0648\u0633\u0637\u060C \u0641\u0645\u0641\u064A\u0634 \u062D\u0641\u0631 \u0628\u0627\u0644\u062D\u0633\u0628\u0629 \u062F\u064A.");
+    return notes;
+  }
   if (section === "rebar") {
     if (sum.settings.lap > 0) notes.push(`\u0632\u064A\u0627\u062F\u0629 \u0648\u0635\u0644\u0629 ${fmt(sum.settings.lap, 0)}% \u0645\u062D\u0633\u0648\u0628\u0629 \u0639\u0644\u0649 \u0627\u0644\u0648\u0632\u0646.`);
     if (waste > 0) notes.push(`\u0632\u064A\u0627\u062F\u0629 \u0647\u0627\u0644\u0643 ${fmt(waste, 0)}% \u0645\u062D\u0633\u0648\u0628\u0629 \u0639\u0644\u0649 \u0627\u0644\u0648\u0632\u0646.`);

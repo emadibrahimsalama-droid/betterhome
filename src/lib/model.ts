@@ -41,12 +41,15 @@ export function normalize(raw: any): any {
   SECTION_IDS.forEach((id) => {
     const saved = source[id] && typeof source[id] === "object" ? source[id] : {};
     let brackets = Array.isArray(saved.brackets) && saved.brackets.length ? saved.brackets : null;
-    if (!brackets) brackets = [{ id: newId(id + "-b"), lines: [] }];
+    if (id === "grid") brackets = [];
+    else if (!brackets) brackets = [{ id: newId(id + "-b"), lines: [] }];
     brackets = brackets.map((bracket) => ({
       id: bracket && bracket.id ? bracket.id : newId("b"),
       lines: bracket && Array.isArray(bracket.lines) ? bracket.lines : []
     }));
-    const activeId = brackets.some((bracket) => bracket.id === saved.activeId) ? saved.activeId : brackets[brackets.length - 1].id;
+    const activeId = brackets.length
+      ? (brackets.some((bracket) => bracket.id === saved.activeId) ? saved.activeId : brackets[brackets.length - 1].id)
+      : null;
     out[id] = {
       brackets,
       activeId,
@@ -57,7 +60,10 @@ export function normalize(raw: any): any {
       labor: saved.labor === void 0 || saved.labor === null ? "" : String(saved.labor),
       laborCount: saved.laborCount === void 0 || saved.laborCount === null ? "" : String(saved.laborCount),
       factor: saved.factor === void 0 || saved.factor === null ? "" : String(saved.factor),
-      mix: saved.mix && typeof saved.mix === "object" ? { ...saved.mix } : {}
+      mix: saved.mix && typeof saved.mix === "object" ? { ...saved.mix } : {},
+      readings: saved.readings === void 0 || saved.readings === null ? "" : String(saved.readings),
+      level: saved.level === void 0 || saved.level === null ? "" : String(saved.level),
+      area: saved.area === void 0 || saved.area === null ? "" : String(saved.area)
     };
   });
   return out;
@@ -167,6 +173,41 @@ export function reportModelFrom(norm, projectName, dateLabel) {
         });
       });
     });
+    if (item.id === "grid") {
+      const g = part.grid || {};
+      if (g.count) {
+        rows.push({
+          bracket: 1,
+          item: "\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",
+          desc: `${fmt(g.count, 0)} \u0642\u0631\u0627\u0621\u0629 \xB7 \u0627\u0644\u0645\u062A\u0648\u0633\u0637 ${fmt(g.avg, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0633\u0648\u0628 ${g.level === null ? "-" : fmt(g.level, 3)} \u0645 \xB7 \u0627\u0644\u0639\u0645\u0642 ${fmt(Math.max(g.depth, 0), 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 2)} \u0645\xB2`,
+          qty: g.buy,
+          unit: "\u0645\xB3",
+          price: g.price || null,
+          cost: g.price ? g.buy * g.price : null,
+          count: g.count,
+          len: null,
+          wid: null,
+          hgt: null,
+          size: null
+        });
+        if (g.labor > 0) {
+          rows.push({
+            bracket: 1,
+            item: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062D\u0641\u0631",
+            desc: "",
+            qty: g.buy,
+            unit: "\u0645\xB3",
+            price: g.labor,
+            cost: g.laborCost,
+            count: null,
+            len: null,
+            wid: null,
+            hgt: null,
+            size: null
+          });
+        }
+      }
+    }
     if (item.id === "concrete") {
       const typedQty = parseNum(data2 && data2.totalQty || 0) || 0;
       if (typedQty > 0) {
