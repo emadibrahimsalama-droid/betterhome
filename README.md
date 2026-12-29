@@ -89,6 +89,18 @@ never be committed or shipped to a browser.
 - Secrets live in environment variables, `.env` is git-ignored, and only the
   anon key reaches the client bundle.
 
+## Live
+
+https://emadibrahimsalama-droid.github.io/hasr-shamel/
+
+Sign in with the account made for Emad (email `emadibrahimsalama@gmail.com`); the
+password is in his vault under "Hasr app". A new visitor can also create their
+own account from the same screen, and every account sees only its own projects.
+
+Supabase auth settings: Site URL is the Pages URL above, and the redirect
+allow-list holds the Pages URL and `http://localhost:5173/**` for local work.
+Without that, confirmation and password-reset links land on localhost.
+
 ## Deployment
 
 `.github/workflows/deploy.yml` builds on every push to `main` and publishes
