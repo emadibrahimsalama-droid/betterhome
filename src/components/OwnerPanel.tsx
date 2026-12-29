@@ -6,7 +6,6 @@ import { FileButton, FileCard } from '../ui/FileKit';
 import { fromWire, type WireDoc } from '../data/doc';
 import { normalize, reportModelFrom } from '../lib/model';
 import { fmt, grandTotal, money } from '../lib/calc';
-import { buildPdf, buildXlsx, saveBlob } from '../lib/report';
 import {
   createMember,
   deleteMember,
@@ -261,7 +260,8 @@ export function ReviewView({
     setBusy(kind);
     setMsg('');
     try {
-      const blob = kind === 'pdf' ? await buildPdf(model) : buildXlsx(model);
+      const { buildPdf, buildXlsx, saveBlob } = await import('../lib/report');
+      const blob = kind === 'pdf' ? await buildPdf(model) : await buildXlsx(model);
       const ok = await saveBlob(blob, `hasr-${doc.project?.name || 'review'}.${kind}`);
       setMsg(ok ? 'الملف جاهز في التنزيلات.' : 'المتصفح منع التحميل من هنا.');
     } catch (error: any) {

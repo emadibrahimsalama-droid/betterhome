@@ -8,6 +8,25 @@ export const CONTENT_W = PAGE_W - MARGIN * 2;
 export const CONTENT_H = PAGE_H - MARGIN * 2 - 44;
 export const SCALE = 2;
 export const FONT = "Arial, 'Segoe UI', Tahoma, 'Noto Naskh Arabic', sans-serif";
+let logoCache: { url: string; data: string } | null = null;
+// The logo ships as a file, so the PDF and the Excel sheet fetch it once and
+// embed it as a data URI: the page rasteriser needs the bytes before it draws.
+export async function logoDataUri(url) {
+  const source = String(url || "");
+  if (!source || source.startsWith("data:")) return source;
+  if (logoCache && logoCache.url === source) return logoCache.data;
+  const response = await fetch(source, { cache: "force-cache" });
+  if (!response.ok) return "";
+  const blob = await response.blob();
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  logoCache = { url: source, data: String(data) };
+  return data;
+}
 export function esc(value) {
   return String(value === null || value === void 0 ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -282,6 +301,7 @@ ${xrefOffset}
   return new Blob(parts, { type: "application/pdf" });
 }
 export async function buildPdf(model) {
+  model = { ...model, logo: await logoDataUri(model.logo) };
   const cover = { html: coverHtml(model), height: 0, kind: "cover" };
   cover.height = measure(cover.html);
   const blocks = buildBlocks(model);
@@ -414,7 +434,8 @@ export function logoBytes(dataUri) {
     return null;
   }
 }
-export function buildXlsx(model) {
+export async function buildXlsx(model) {
+  model = { ...model, logo: await logoDataUri(model.logo) };
   const encoder = new TextEncoder();
   const widths = [17, 22, 8, 8, 8, 9, 16, 11, 8, 13, 14];
   const header = [

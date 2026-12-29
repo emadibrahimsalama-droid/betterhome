@@ -51,13 +51,7 @@ import {
     settingsOf,
     sizeLabel,
 } from './lib/calc';
-import {
-    buildPdf,
-    buildXlsx,
-    inFrame,
-    num,
-    saveBlob,
-} from './lib/report';
+import { inFrame, num } from './lib/frame';
 import {
     useTakeoffState,
 } from './lib/store';
@@ -422,6 +416,7 @@ export function App() {
     setBusy("pdf");
     setFileMsg("");
     try {
+      const { buildPdf, saveBlob } = await import('./lib/report');
       const blob = await buildPdf(reportModel());
       const ok = await saveBlob(blob, `hasr-shamel-${stamp()}.pdf`);
       setFileMsg(ok ? "\u0645\u0644\u0641 \u0627\u0644\u0640 PDF \u062C\u0627\u0647\u0632\u060C \u062F\u0648\u0631 \u0639\u0644\u064A\u0647 \u0641\u064A \u0627\u0644\u062A\u0646\u0632\u064A\u0644\u0627\u062A." : "\u0627\u0644\u0645\u062A\u0635\u0641\u062D \u0645\u0646\u0639 \u0627\u0644\u062A\u062D\u0645\u064A\u0644 \u0645\u0646 \u0647\u0646\u0627.");
@@ -436,7 +431,8 @@ export function App() {
     setBusy("xlsx");
     setFileMsg("");
     try {
-      const blob = buildXlsx(reportModel());
+      const { buildXlsx, saveBlob } = await import('./lib/report');
+      const blob = await buildXlsx(reportModel());
       const ok = await saveBlob(blob, `hasr-shamel-${stamp()}.xlsx`);
       setFileMsg(ok ? "\u0645\u0644\u0641 \u0627\u0644\u0625\u0643\u0633\u0644 \u062C\u0627\u0647\u0632\u060C \u062F\u0648\u0631 \u0639\u0644\u064A\u0647 \u0641\u064A \u0627\u0644\u062A\u0646\u0632\u064A\u0644\u0627\u062A." : "\u0627\u0644\u0645\u062A\u0635\u0641\u062D \u0645\u0646\u0639 \u0627\u0644\u062A\u062D\u0645\u064A\u0644 \u0645\u0646 \u0647\u0646\u0627.");
     } catch (error) {

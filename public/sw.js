@@ -3,11 +3,12 @@
 // Rules:
 //  - anything belonging to Supabase (or any cross-origin request) is never
 //    touched: the database and the auth API must always hit the network
-//  - a page navigation is network-first, so a new deploy is picked up on the
-//    next open; the cached shell is only a fallback for being offline
+//  - a page navigation is served from the cached shell immediately and the
+//    network copy is fetched behind it, so an open never waits for the network;
+//    a new deploy lands in the cache and shows on the open after that
 //  - built assets carry a content hash in their filename, so caching them by
 //    URL can never mix two builds
-const VERSION = 'hasr-shamel-v1';
+const VERSION = 'hasr-shamel-v2';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const SHELL_URL = './index.html';
@@ -40,13 +41,23 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(SHELL).then((cache) => cache.put(SHELL_URL, copy)).catch(() => {});
-          return response;
-        })
-        .catch(() => caches.match(SHELL_URL).then((cached) => cached || Response.error())),
+      (async () => {
+        const cache = await caches.open(SHELL);
+        const cached = await cache.match(SHELL_URL);
+        const network = fetch(request)
+          .then((response) => {
+            if (response && response.ok) cache.put(SHELL_URL, response.clone()).catch(() => {});
+            return response;
+          })
+          .catch(() => null);
+        if (cached) {
+          // Paint from the cache now; the fetch above refreshes it for next time.
+          network.catch(() => {});
+          return cached;
+        }
+        const fresh = await network;
+        return fresh || Response.error();
+      })(),
     );
     return;
   }
