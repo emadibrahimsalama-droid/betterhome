@@ -1,0 +1,678 @@
+// Takeoff arithmetic for the six bands: dig, fill, rebar, concrete,
+// electrical/plumbing and finishing. Recovered from the shipped build and
+// verified statement-for-statement against it.
+
+export const SECTIONS = [
+  { id: "dig", label: "\u062D\u0641\u0631", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631", unit: "\u0645\u00B3" },
+  { id: "fill", label: "\u0625\u062D\u0644\u0627\u0644", title: "\u062D\u0635\u0631 \u0627\u0644\u0625\u062D\u0644\u0627\u0644", unit: "\u0645\u00B3" },
+  { id: "rebar", label: "\u062D\u062F\u064A\u062F", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u062F\u064A\u062F", unit: "\u0643\u062C\u0645" },
+  { id: "concrete", label: "\u062E\u0631\u0633\u0627\u0646\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0627\u062A", unit: "\u0645\u00B3" },
+  { id: "elec", label: "\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0633\u0628\u0627\u0643\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0627\u0644\u0633\u0628\u0627\u0643\u0629", unit: "" },
+  { id: "finishing", label: "\u062A\u0634\u0637\u064A\u0628\u0627\u062A", title: "\u062D\u0635\u0631 \u0627\u0644\u062A\u0634\u0637\u064A\u0628\u0627\u062A", unit: "" }
+];
+export const SECTION_IDS = SECTIONS.map((item) => item.id);
+export function sectionDef(id) {
+  return SECTIONS.find((item) => item.id === id) || SECTIONS[0];
+}
+export function parseNum(raw) {
+  if (raw === null || raw === void 0) return NaN;
+  let text = String(raw).trim();
+  if (!text) return NaN;
+  const arabic = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
+  const persian = "\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
+  text = text.replace(/[٠-٩]/g, (d) => String(arabic.indexOf(d))).replace(/[۰-۹]/g, (d) => String(persian.indexOf(d))).replace(/[٫،]/g, ".").replace(/[\s\u00a0]/g, "");
+  if (text.indexOf(",") !== -1) {
+    text = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, "") : text.replace(/,/g, ".");
+  }
+  const value = Number(text);
+  return Number.isFinite(value) ? value : NaN;
+}
+export function pct(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(n, 100);
+}
+export function priceNum(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+export function fmt(value, digits) {
+  const places = typeof digits === "number" ? digits : 2;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "0";
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: places,
+    maximumFractionDigits: places
+  }).format(n);
+}
+export function money(value) {
+  return fmt(value, 0);
+}
+export function countPhrase(n, forms) {
+  const value = Number(n) || 0;
+  if (value === 1) return forms.one;
+  if (value === 2) return forms.two;
+  if (value >= 3 && value <= 10) return `${value} ${forms.few}`;
+  return `${value} ${forms.many}`;
+}
+export function itemsPhrase(n) {
+  return countPhrase(n, { one: "\u0628\u0646\u062F \u0648\u0627\u062D\u062F", two: "\u0628\u0646\u062F\u064A\u0646", few: "\u0628\u0646\u0648\u062F", many: "\u0628\u0646\u062F" });
+}
+export const REBAR_DIAMETERS = [6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40];
+export const DIA_MIN = 4;
+export const DIA_MAX = 40;
+export function unitWeight(dia) {
+  const d = Number(dia);
+  if (!Number.isFinite(d) || d <= 0) return 0;
+  return d * d / 162;
+}
+export function rebarMetres(line) {
+  return (Number(line.count) || 0) * (Number(line.len) || 0);
+}
+export function rebarCutKg(line) {
+  return rebarMetres(line) * unitWeight(line.dia);
+}
+export function rebarBuyKg(line, s) {
+  return rebarCutKg(line) * (1 + pct(s.lap) / 100) * (1 + pct(s.wastage) / 100);
+}
+export const CONCRETE_ELEMENTS = [
+  { id: "aadiya", label: "\u0639\u0627\u062F\u064A\u0629" },
+  { id: "qawaed", label: "\u0642\u0648\u0627\u0639\u062F" },
+  { id: "samalat", label: "\u0633\u0645\u0644\u0627\u062A" },
+  { id: "aamda", label: "\u0623\u0639\u0645\u062F\u0629" },
+  { id: "kamar", label: "\u0643\u0645\u0631\u0627\u062A" },
+  { id: "balatat", label: "\u0628\u0644\u0627\u0637\u0627\u062A" },
+  { id: "hawait", label: "\u062D\u0648\u0627\u0626\u0637" },
+  { id: "salam", label: "\u0633\u0644\u0627\u0644\u0645" },
+  { id: "okhra", label: "\u0623\u062E\u0631\u0649" }
+];
+export const FILL_TYPES = [
+  { id: "sand", label: "\u0631\u0645\u0644" },
+  { id: "agg", label: "\u0631\u0643\u0627\u0645" },
+  { id: "mix", label: "\u062E\u0644\u064A\u0637 \u0631\u0645\u0644 \u0648\u0631\u0643\u0627\u0645" }
+];
+export function fillType(id) {
+  return FILL_TYPES.find((item) => item.id === id) || FILL_TYPES[0];
+}
+export function fillMixCost(mix) {
+  const m = mix || {};
+  const sandPct = pct(parseNum(m.sandPct) || 0);
+  const aggPct = pct(parseNum(m.aggPct) || 0);
+  const sandPrice = priceNum(parseNum(m.sandPrice) || 0);
+  const aggPrice = priceNum(parseNum(m.aggPrice) || 0);
+  const total = (sandPct * sandPrice + aggPct * aggPrice) / 100;
+  return { sandPct, aggPct, sandPrice, aggPrice, total, filled: total > 0 };
+}
+export function fillKindOf(sandPct, aggPct) {
+  if (sandPct >= 100) return "sand";
+  if (aggPct >= 100) return "agg";
+  return "mix";
+}
+export function digVol(line) {
+  return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0) * (Number(line.hgt) || 0);
+}
+export const MIX_PARTS = [
+  { id: "agg", label: "\u0631\u0643\u0627\u0645", qtyKey: "aggQty", priceKey: "aggPrice", unit: "\u0645\xB3", priceUnit: "\u0645\xB3", per: 1 },
+  { id: "sand", label: "\u0631\u0645\u0644", qtyKey: "sandQty", priceKey: "sandPrice", unit: "\u0645\xB3", priceUnit: "\u0645\xB3", per: 1 },
+  { id: "water", label: "\u0645\u064A\u0627\u0647", qtyKey: "waterQty", priceKey: "waterPrice", unit: "\u0645\xB3", priceUnit: "\u0645\xB3", per: 1 },
+  { id: "cement", label: "\u0623\u0633\u0645\u0646\u062A", qtyKey: "cementQty", priceKey: "cementPrice", unit: "\u0643\u062C\u0645", priceUnit: "\u0637\u0646", per: 1e-3 }
+];
+export const MIX_KEYS = MIX_PARTS.reduce((keys, part) => keys.concat([part.qtyKey, part.priceKey]), []);
+export function mixLines(mix) {
+  const source = mix || {};
+  return MIX_PARTS.map((part) => {
+    const qty = parseNum(source[part.qtyKey]) || 0;
+    const price = parseNum(source[part.priceKey]) || 0;
+    return { ...part, qty, price, cost: priceNum(qty * part.per * price) };
+  });
+}
+export function mixCost(mix) {
+  const lines = mixLines(mix);
+  const total = priceNum(lines.reduce((sum, line) => sum + line.cost, 0));
+  const filled = lines.some((line) => line.qty > 0 && line.price > 0);
+  return { lines, total, filled };
+}
+export function concreteElement(id) {
+  return CONCRETE_ELEMENTS.find((item) => item.id === id) || CONCRETE_ELEMENTS[CONCRETE_ELEMENTS.length - 1];
+}
+export function concreteVol(line) {
+  return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0) * (Number(line.hgt) || 0);
+}
+export function concreteBuy(line, s) {
+  return concreteVol(line) * (1 + pct(s.wastage) / 100);
+}
+export const FINISH_BANDS = [
+  { id: "ceramic", label: "\u0633\u064A\u0631\u0627\u0645\u064A\u0643", unit: "m2" },
+  { id: "marble", label: "\u0631\u062E\u0627\u0645", unit: "m2" },
+  { id: "mahara", label: "\u0645\u062D\u0627\u0631\u0629", unit: "m2" },
+  { id: "bayad", label: "\u0628\u064A\u0627\u0636", unit: "m2" },
+  { id: "mabani", label: "\u0645\u0628\u0627\u0646\u0649", unit: "m2" },
+  { id: "gypsum", label: "\u062C\u064A\u0628\u0633\u0648\u0646 \u0628\u0648\u0631\u062F", unit: "m2" },
+  { id: "doors", label: "\u0623\u0628\u0648\u0627\u0628", unit: "count" },
+  { id: "windows", label: "\u0634\u0628\u0627\u0628\u064A\u0643", unit: "count" },
+  { id: "electric", label: "\u0643\u0647\u0631\u0628\u0627\u0621", unit: "count" },
+  { id: "plumbing", label: "\u0633\u0628\u0627\u0643\u0629", unit: "count" },
+  { id: "other", label: "\u0623\u062E\u0631\u0649", unit: "m2" }
+];
+export function finishBand(id) {
+  return FINISH_BANDS.find((item) => item.id === id) || FINISH_BANDS[FINISH_BANDS.length - 1];
+}
+export function finishQty(line) {
+  if (finishBand(line.band).unit !== "m2") return Number(line.count) || 0;
+  return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0);
+}
+export function finishBuy(line, s) {
+  const qty = finishQty(line);
+  return finishBand(line.band).unit === "m2" ? qty * (1 + pct(s.wastage) / 100) : qty;
+}
+export function finishSize(line) {
+  const len = Number(line.len) || 0;
+  const wid = Number(line.wid) || 0;
+  if (!len || !wid) return "";
+  return `${fmt(len)} \xD7 ${fmt(wid)} \u0645`;
+}
+export const ELEC_BANDS = [
+  { id: "lighting", label: "\u0625\u0646\u0627\u0631\u0629", unit: "count" },
+  { id: "socket", label: "\u0628\u0631\u064A\u0632", unit: "count" },
+  { id: "switch", label: "\u0645\u0641\u062A\u0627\u062D", unit: "count" },
+  { id: "ac", label: "\u062A\u0643\u064A\u064A\u0641", unit: "count" },
+  { id: "panel", label: "\u0644\u0648\u062D\u0629 \u0643\u0647\u0631\u0628\u0627\u0621", unit: "count" },
+  { id: "heater", label: "\u0633\u062E\u0627\u0646", unit: "count" },
+  { id: "pump", label: "\u0637\u0644\u0645\u0628\u0629", unit: "count" },
+  { id: "mixer", label: "\u062E\u0644\u0627\u0637", unit: "count" },
+  { id: "basin", label: "\u062D\u0648\u0636", unit: "count" },
+  { id: "drain", label: "\u0635\u0631\u0641 \u0623\u0631\u0636\u064A", unit: "count" },
+  { id: "other", label: "\u0623\u062E\u0631\u0649", unit: "count" },
+  { id: "supply", label: "\u0645\u0648\u0627\u0633\u064A\u0631 \u062A\u063A\u0630\u064A\u0629", unit: "m" },
+  { id: "drainage", label: "\u0645\u0648\u0627\u0633\u064A\u0631 \u0635\u0631\u0641", unit: "m" },
+  { id: "conduit", label: "\u0645\u0648\u0627\u0633\u064A\u0631 \u0643\u0647\u0631\u0628\u0627\u0621", unit: "m" },
+  { id: "wire", label: "\u0623\u0633\u0644\u0627\u0643", unit: "m" }
+];
+export function elecBand(id) {
+  return ELEC_BANDS.find((item) => item.id === id) || ELEC_BANDS[ELEC_BANDS.length - 1];
+}
+export function elecRuns(line) {
+  const n = Number(line.count);
+  return n > 0 ? n : 1;
+}
+export function elecQty(line) {
+  if (elecBand(line.band).unit !== "m") return Number(line.count) || 0;
+  return elecRuns(line) * (Number(line.len) || 0);
+}
+export function elecBuy(line, s) {
+  const qty = elecQty(line);
+  return elecBand(line.band).unit === "m" ? qty * (1 + pct(s.wastage) / 100) : qty;
+}
+export function sizeLabel(line) {
+  return String(line && line.size || "").trim();
+}
+export function settingsOf(section, data) {
+  const d = data || {};
+  const manual = priceNum(parseNum(d.price) || 0);
+  const mix = mixCost(d.mix);
+  const fillMix = fillMixCost(d.mix);
+  const price = manual || (section === "concrete" ? mix.total : section === "fill" ? fillMix.total : 0);
+  const labor = priceNum(parseNum(d.labor) || 0);
+  const laborCount = priceNum(parseNum(d.laborCount) || 0);
+  return {
+    labor,
+    laborCount,
+    fillMix,
+    factor: pct(parseNum(d.factor) || 0),
+    lap: pct(parseNum(d.lap) || 0),
+    wastage: pct(parseNum(d.wastage) || 0),
+    price,
+    manualPrice: manual,
+    mix,
+    typedQty: parseNum(d && d.totalQty || 0) > 0,
+    priceSource: manual ? "manual" : mix.total ? "mix" : "none"
+  };
+}
+export function lineQty(section, line, s) {
+  if (section === "rebar") return rebarBuyKg(line, s);
+  if (section === "concrete") return concreteBuy(line, s);
+  if (section === "dig" || section === "fill") return digVol(line) * (1 + pct(s.factor) / 100);
+  if (section === "finishing") return finishBuy(line, s);
+  return elecBuy(line, s);
+}
+export function lineUnit(section, line) {
+  if (section === "rebar") return "\u0643\u062C\u0645";
+  if (section === "concrete") return "\u0645\xB3";
+  if (section === "dig" || section === "fill") return "\u0645\xB3";
+  if (section === "finishing") return finishBand(line.band).unit === "m2" ? "\u0645\xB2" : "\u0639\u062F\u062F";
+  return elecBand(line.band).unit === "m" ? "\u0645.\u0637" : "\u0639\u062F\u062F";
+}
+export function lineDigits(section, line) {
+  const unit = lineUnit(section, line);
+  return unit === "\u0639\u062F\u062F" ? 0 : 2;
+}
+export function lineCost(section, line, s) {
+  const qty = lineQty(section, line, s);
+  if (section === "rebar") return s.price ? qty / 1e3 * s.price : null;
+  if (section === "concrete" || section === "dig" || section === "fill") {
+    const unit = priceNum(line.price) || s.price;
+    return unit ? qty * unit : null;
+  }
+  const price = priceNum(line.price);
+  return price ? qty * price : null;
+}
+export function bracketTotals(section, bracket, s) {
+  const lines = bracket && bracket.lines || [];
+  let qty = 0;
+  let cost = 0;
+  let priced = 0;
+  let ownQty = 0;
+  let ownCost = 0;
+  lines.forEach((line) => {
+    qty += lineQty(section, line, s);
+    if (section === "concrete") {
+      const own = priceNum(line.price);
+      if (own) {
+        ownQty += lineQty(section, line, s);
+        ownCost += lineQty(section, line, s) * own;
+      }
+      return;
+    }
+    const value = lineCost(section, line, s);
+    if (value !== null) {
+      cost += value;
+      priced += 1;
+    }
+  });
+  if (section === "concrete") {
+    const rest = Math.max(qty - ownQty, 0);
+    let cutQty = 0;
+    lines.forEach((line) => {
+      cutQty += concreteVol(line);
+    });
+    cost = ownCost + (s.price ? rest * s.price : 0) + (s.labor ? cutQty * s.labor : 0);
+    priced = s.price || s.labor ? lines.length : lines.filter((line) => priceNum(line.price)).length;
+  }
+  if (section !== "concrete" && (s.labor || s.laborCount)) {
+    let qtyN = 0;
+    let cntN = 0;
+    lines.forEach((line) => {
+      if (section === "rebar") qtyN += rebarBuyKg(line, s) / 1e3;
+      else if (section === "dig" || section === "fill") qtyN += digVol(line) * (1 + pct(s.factor) / 100);
+      else if (section === "finishing") {
+        if (finishBand(line.band).unit === "m2") qtyN += finishQty(line);
+        else cntN += finishQty(line);
+      } else if (elecBand(line.band).unit === "m") qtyN += elecQty(line);
+      else cntN += elecQty(line);
+    });
+    cost += (s.labor ? qtyN * s.labor : 0) + (s.laborCount ? cntN * s.laborCount : 0);
+  }
+  return { qty, cost, priced, lines: lines.length };
+}
+export function sectionSummary(section, data) {
+  const s = settingsOf(section, data);
+  const brackets = data && data.brackets || [];
+  const sum = {
+    settings: s,
+    lines: 0,
+    cost: 0,
+    priced: 0,
+    usedBrackets: 0,
+    kg: 0,
+    tons: 0,
+    bars: 0,
+    metres: 0,
+    cut: 0,
+    buy: 0,
+    pieces: 0,
+    areaCut: 0,
+    areaBuy: 0,
+    count: 0,
+    metresCut: 0,
+    metresBuy: 0,
+    totalQty: 0,
+    typedQty: false,
+    ownQty: 0,
+    ownCost: 0,
+    unitPrice: 0
+  };
+  brackets.forEach((bracket) => {
+    const lines = bracket && bracket.lines || [];
+    if (lines.length) sum.usedBrackets += 1;
+    lines.forEach((line) => {
+      sum.lines += 1;
+      const value = lineCost(section, line, s);
+      if (value !== null) {
+        sum.cost += value;
+        sum.priced += 1;
+      }
+      if (section === "rebar") {
+        sum.kg += rebarBuyKg(line, s);
+        sum.bars += Number(line.count) || 0;
+        sum.metres += rebarMetres(line);
+      } else if (section === "concrete") {
+        sum.cut += concreteVol(line);
+        sum.buy += concreteBuy(line, s);
+        sum.pieces += Number(line.count) || 0;
+      } else if (section === "dig" || section === "fill") {
+        sum.cut += digVol(line);
+        sum.buy += digVol(line) * (1 + pct(s.factor) / 100);
+        sum.pieces += Number(line.count) || 0;
+      } else if (section === "finishing") {
+        if (finishBand(line.band).unit === "m2") {
+          sum.areaCut += finishQty(line);
+          sum.areaBuy += finishBuy(line, s);
+        } else {
+          sum.count += finishQty(line);
+        }
+      } else if (elecBand(line.band).unit === "m") {
+        sum.metresCut += elecQty(line);
+        sum.metresBuy += elecBuy(line, s);
+      } else {
+        sum.count += elecQty(line);
+      }
+    });
+  });
+  sum.tons = sum.kg / 1e3;
+  if (section === "concrete") {
+    const unit = s.price;
+    let ownQty = 0;
+    let ownCost = 0;
+    let ownLines = 0;
+    brackets.forEach((bracket) => {
+      (bracket && bracket.lines || []).forEach((line) => {
+        const own = priceNum(line.price);
+        if (!own) return;
+        const volume = concreteBuy(line, s);
+        ownQty += volume;
+        ownCost += volume * own;
+        ownLines += 1;
+      });
+    });
+    const typed = parseNum(data && data.totalQty || 0) || 0;
+    const qty = typed > 0 ? typed : sum.buy;
+    const rest = Math.max(qty - ownQty, 0);
+    sum.totalQty = qty;
+    sum.typedQty = typed > 0;
+    sum.ownQty = ownQty;
+    sum.ownCost = ownCost;
+    const labor2 = s.labor || 0;
+    const laborQty = typed > 0 ? qty : sum.cut;
+    sum.labor = labor2;
+    sum.laborQty = laborQty;
+    sum.laborCost = labor2 * laborQty;
+    sum.cost = ownCost + (unit ? rest * unit : 0) + sum.laborCost;
+    sum.unitPrice = qty > 0 ? sum.cost / qty : unit + labor2;
+    sum.priced = unit || labor2 ? sum.lines : ownLines;
+  }
+  if (section !== "concrete") {
+    const laborN = s.labor || 0;
+    const laborCnt = s.laborCount || 0;
+    let laborQtyN = 0;
+    if (section === "rebar") laborQtyN = sum.tons;
+    else if (section === "finishing") laborQtyN = sum.areaCut;
+    else if (section === "dig" || section === "fill") laborQtyN = sum.buy;
+    else laborQtyN = sum.metresCut;
+    sum.labor = laborN;
+    sum.laborCount = laborCnt;
+    sum.laborQty = laborQtyN;
+    sum.laborCost = laborN * laborQtyN + laborCnt * sum.count;
+    sum.cost += sum.laborCost;
+    if ((laborN > 0 || laborCnt > 0) && sum.priced === 0) sum.priced = sum.lines;
+  }
+  return sum;
+}
+export function sectionHeadline(section, sum) {
+  if (section === "rebar") {
+    return [
+      { t: fmt(sum.kg), ltr: true },
+      { t: "\u0643\u062C\u0645" },
+      { t: "\xB7" },
+      { t: fmt(sum.tons, 3), ltr: true },
+      { t: "\u0637\u0646" }
+    ];
+  }
+  if (section === "concrete") {
+    return [{ t: fmt(sum.totalQty || sum.buy), ltr: true }, { t: "\u0645\xB3" }];
+  }
+  if (section === "dig" || section === "fill") {
+    return [{ t: fmt(sum.buy), ltr: true }, { t: "\u0645\xB3" }];
+  }
+  if (section === "finishing") {
+    const parts2 = [{ t: fmt(sum.areaBuy), ltr: true }, { t: "\u0645\xB2" }];
+    if (sum.count > 0) parts2.push({ t: "\xB7" }, { t: fmt(sum.count, 0), ltr: true }, { t: "\u0639\u062F\u062F" });
+    return parts2;
+  }
+  const parts = [{ t: fmt(sum.metresBuy), ltr: true }, { t: "\u0645.\u0637" }];
+  if (sum.count > 0) parts.push({ t: "\xB7" }, { t: fmt(sum.count, 0), ltr: true }, { t: "\u0639\u062F\u062F" });
+  return parts;
+}
+export function partsText(parts) {
+  return parts.map((part) => part.t).join(" ");
+}
+export function groupKey(section, line) {
+  if (section === "rebar") return String(Number(line.dia) || 0);
+  if (section === "concrete") return concreteElement(line.type).id;
+  if (section === "dig") return "dig";
+  if (section === "fill") return fillType(line.type).id;
+  if (section === "finishing") return finishBand(line.band).id;
+  return elecBand(line.band).id;
+}
+export function groupLabel(section, line) {
+  if (section === "rebar") return `\u0642\u0637\u0631 ${fmt(line.dia, 0)} \u0645\u0645`;
+  if (section === "concrete") return concreteElement(line.type).label;
+  if (section === "dig") return "\u062D\u0641\u0631";
+  if (section === "fill") return fillType(line.type).label;
+  if (section === "finishing") return finishBand(line.band).label;
+  return elecBand(line.band).label;
+}
+export function groupOrder(section, key) {
+  if (section === "rebar") return Number(key) || 0;
+  if (section === "concrete") return CONCRETE_ELEMENTS.findIndex((item) => item.id === key);
+  if (section === "dig") return 0;
+  if (section === "fill") return FILL_TYPES.findIndex((item) => item.id === key);
+  if (section === "finishing") return FINISH_BANDS.findIndex((item) => item.id === key);
+  return ELEC_BANDS.findIndex((item) => item.id === key);
+}
+export function groupLine(section, line, s, cost) {
+  const parts = [];
+  if (section === "rebar") {
+    parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+    parts.push({ t: "=" });
+    parts.push({ t: fmt(rebarCutKg(line)), ltr: true });
+    parts.push({ t: "\u0643\u062C\u0645" });
+  } else if (section === "concrete" || section === "dig" || section === "fill") {
+    parts.push({
+      t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
+      ltr: true
+    });
+    parts.push({ t: "=" });
+    parts.push({ t: fmt(concreteBuy(line, s)), ltr: true });
+    parts.push({ t: "\u0645\xB3" });
+  } else if (section === "finishing") {
+    if (finishBand(line.band).unit === "m2") {
+      parts.push({
+        t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`,
+        ltr: true
+      });
+      parts.push({ t: "=" });
+      parts.push({ t: fmt(finishBuy(line, s)), ltr: true });
+      parts.push({ t: "\u0645\xB2" });
+    } else {
+      parts.push({ t: `${Number(line.count) || 0} \u0639\u062F\u062F`, ltr: true });
+      const size = finishSize(line);
+      if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+    }
+  } else if (elecBand(line.band).unit === "m") {
+    parts.push({ t: `${elecRuns(line)} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+    parts.push({ t: "=" });
+    parts.push({ t: fmt(elecBuy(line, s)), ltr: true });
+    parts.push({ t: "\u0645.\u0637" });
+    const size = sizeLabel(line);
+    if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+  } else {
+    parts.push({ t: `${Number(line.count) || 0} \u0639\u062F\u062F`, ltr: true });
+  }
+  if (cost !== null && cost !== void 0) {
+    parts.push({ t: "\xB7" });
+    parts.push({ t: money(cost), ltr: true });
+    parts.push({ t: "\u062C.\u0645" });
+  }
+  return { parts };
+}
+export function sectionGroups(section, data) {
+  const s = settingsOf(section, data);
+  const groups = /* @__PURE__ */ new Map();
+  (data && data.brackets || []).forEach((bracket) => {
+    (bracket && bracket.lines || []).forEach((line) => {
+      const key = groupKey(section, line);
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          label: groupLabel(section, line),
+          unit: lineUnit(section, line),
+          digits: lineDigits(section, line),
+          qty: 0,
+          cost: 0,
+          priced: 0,
+          lines: []
+        });
+      }
+      const group = groups.get(key);
+      const cost = lineCost(section, line, s);
+      group.qty += lineQty(section, line, s);
+      if (cost !== null) {
+        group.cost += cost;
+        group.priced += 1;
+      }
+      group.lines.push(groupLine(section, line, s, cost));
+    });
+  });
+  return Array.from(groups.values()).sort((a, b3) => groupOrder(section, a.key) - groupOrder(section, b3.key));
+}
+export function sectionNotes(section, sum) {
+  const notes = [];
+  const waste = sum.settings.wastage;
+  if (section === "rebar") {
+    if (sum.settings.lap > 0) notes.push(`\u0632\u064A\u0627\u062F\u0629 \u0648\u0635\u0644\u0629 ${fmt(sum.settings.lap, 0)}% \u0645\u062D\u0633\u0648\u0628\u0629 \u0639\u0644\u0649 \u0627\u0644\u0648\u0632\u0646.`);
+    if (waste > 0) notes.push(`\u0632\u064A\u0627\u062F\u0629 \u0647\u0627\u0644\u0643 ${fmt(waste, 0)}% \u0645\u062D\u0633\u0648\u0628\u0629 \u0639\u0644\u0649 \u0627\u0644\u0648\u0632\u0646.`);
+    notes.push(`\u0648\u0632\u0646 \u0627\u0644\u0642\u0637\u0639 \u0645\u0646 \u063A\u064A\u0631 \u0627\u0644\u0632\u064A\u0627\u062F\u0627\u062A: ${fmt(sum.kg / ((1 + sum.settings.lap / 100) * (1 + waste / 100)))} \u0643\u062C\u0645.`);
+    notes.push(`\u0639\u062F\u062F \u0627\u0644\u0623\u0633\u064A\u0627\u062E: ${fmt(sum.bars, 0)} \u0633\u064A\u062E\u060C \u0648\u0623\u0637\u0648\u0627\u0644\u0647\u0627 ${fmt(sum.metres)} \u0645.`);
+    if (sum.labor > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \u0644\u0644\u0637\u0646 \xD7 ${fmt(sum.laborQty, 3)} \u0637\u0646 = ${fmt(sum.laborCost)} \u062C.\u0645\u060C \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062A\u0643\u0644\u0641\u0629.`);
+    }
+  } else if (section === "concrete") {
+    if (sum.settings.mix && sum.settings.mix.filled) {
+      notes.push(
+        `\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u062A\u0631 \u0645\u0646 \u0627\u0644\u062E\u0644\u0637\u0629: ${fmt(sum.settings.mix.total)} \u062C.\u0645 (` + sum.settings.mix.lines.map((line) => `${line.label} ${fmt(line.qty, 2)} ${line.unit}`).join(" + ") + ")."
+      );
+    }
+    if (sum.labor > 0) {
+      notes.push(
+        `\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \xD7 ${fmt(sum.laborQty)} \u0645\xB3 \u0645\u0635\u0628\u0648\u0628\u0629 (\u0645\u0646 \u063A\u064A\u0631 \u0647\u0627\u0644\u0643) = ${fmt(sum.laborCost)} \u062C.\u0645\u060C \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0643\u0644\u064A\u0629.`
+      );
+    }
+    if (sum.typedQty && sum.totalQty > 0) {
+      notes.push(
+        sum.lines > 0
+          ? `\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0643\u0644\u064A\u0629 \u0627\u0644\u0644\u064A \u0643\u062A\u0628\u062A\u0647\u0627 (${fmt(sum.totalQty)} \u0645\xB3) \u0647\u064A \u0627\u0644\u0644\u064A \u0627\u062A\u0633\u0639\u0631\u062A\u060C \u0648\u0628\u0646\u0648\u062F \u0627\u0644\u0639\u0646\u0627\u0635\u0631 \u0644\u0644\u062A\u0641\u0635\u064A\u0644 \u0628\u0633.`
+          : `\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0643\u0644\u064A\u0629 \u0627\u0644\u0644\u064A \u0643\u062A\u0628\u062A\u0647\u0627: ${fmt(sum.totalQty)} \u0645\xB3.`
+      );
+    }
+    if (sum.lines > 0 && waste > 0) {
+      notes.push(`\u0647\u0627\u0644\u0643 ${fmt(waste, 0)}%: ${fmt(sum.buy - sum.cut)} \u0645\xB3.`);
+      notes.push(`\u062D\u062C\u0645 \u0627\u0644\u0642\u0637\u0639: ${fmt(sum.cut)} \u0645\xB3\u060C \u0648\u062D\u062C\u0645 \u0627\u0644\u0634\u0631\u0627\u0621: ${fmt(sum.buy)} \u0645\xB3.`);
+    } else if (sum.lines > 0) {
+      notes.push(`\u062D\u062C\u0645 \u0627\u0644\u0642\u0637\u0639: ${fmt(sum.cut)} \u0645\xB3.`);
+    }
+    if (sum.lines > 0) notes.push(`\u0639\u062F\u062F \u0627\u0644\u0642\u0637\u0639: ${fmt(sum.pieces, 0)}.`);
+  } else if (section === "dig" || section === "fill") {
+    if (sum.settings.factor > 0) {
+      notes.push(
+        `\u0627\u0644\u062D\u062C\u0645 \u0627\u0644\u0635\u0627\u0641\u064A: ${fmt(sum.cut)} \u0645\xB3\u060C \u0648\u0628\u0639\u062F \u0645\u0639\u0627\u0645\u0644 ${section === "dig" ? "\u0627\u0644\u0627\u0646\u062A\u0641\u0627\u0634" : "\u0627\u0644\u062F\u0645\u0643"} ${fmt(sum.settings.factor, 0)}%: ${fmt(sum.buy)} \u0645\xB3\u060C \u0648\u0639\u0644\u064A\u0647\u0627 \u0627\u0644\u0633\u0639\u0631 \u0648\u0627\u0644\u0645\u0635\u0646\u0639\u064A\u0629.`
+      );
+    } else {
+      notes.push(`\u0627\u0644\u062D\u062C\u0645: ${fmt(sum.cut)} \u0645\xB3 \u0645\u0646 ${fmt(sum.pieces, 0)} \u0642\u0637\u0639\u0629.`);
+    }
+    if (section === "fill" && sum.settings.fillMix && sum.settings.fillMix.filled) {
+      const fm = sum.settings.fillMix;
+      notes.push(`\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u062A\u0631 \u0645\u0646 \u0627\u0644\u062E\u0644\u0637\u0629: ${fmt(fm.total)} \u062C.\u0645 (\u0631\u0645\u0644 ${fmt(fm.sandPct, 0)}% \xD7 ${fmt(fm.sandPrice)} + \u0631\u0643\u0627\u0645 ${fmt(fm.aggPct, 0)}% \xD7 ${fmt(fm.aggPrice)}).`);
+    }
+    if (sum.labor > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \xD7 ${fmt(sum.laborQty)} \u0645\xB3 = ${fmt(sum.laborCost)} \u062C.\u0645.`);
+    }
+  } else if (section === "finishing") {
+    if (waste > 0) notes.push(`\u0647\u0627\u0644\u0643 ${fmt(waste, 0)}% \u0639\u0644\u0649 \u0628\u0646\u0648\u062F \u0627\u0644\u0645\u0633\u0627\u062D\u0627\u062A \u0628\u0633: ${fmt(sum.areaCut)} \u0645\xB2 \u0635\u0627\u0641\u064A\u060C ${fmt(sum.areaBuy)} \u0645\xB2 \u0628\u0627\u0644\u0647\u0627\u0644\u0643.`);
+    else notes.push(`\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0633\u0627\u062D\u0627\u062A: ${fmt(sum.areaCut)} \u0645\xB2.`);
+    if (sum.count > 0) notes.push(`\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u062F\u062F: ${fmt(sum.count, 0)} \u0639\u062F\u062F.`);
+    if (sum.labor > 0) {
+      const lu = section === "finishing" ? "\u0645\xB2" : "\u0645.\u0637";
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \u0644\u0644\u0648\u062D\u062F\u0629 \xD7 ${fmt(sum.laborQty)} ${lu} = ${fmt(sum.labor * sum.laborQty)} \u062C.\u0645.`);
+    }
+    if (sum.laborCount > 0 && sum.count > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.laborCount, 2)} \u062C.\u0645 \u0644\u0644\u0639\u062F\u062F \xD7 ${fmt(sum.count, 0)} = ${fmt(sum.laborCount * sum.count)} \u062C.\u0645.`);
+    }
+  } else {
+    if (waste > 0) notes.push(`\u0647\u0627\u0644\u0643 ${fmt(waste, 0)}% \u0639\u0644\u0649 \u0627\u0644\u0645\u0648\u0627\u0633\u064A\u0631 \u0648\u0627\u0644\u0623\u0633\u0644\u0627\u0643 \u0628\u0633: ${fmt(sum.metresCut)} \u0645.\u0637 \u0635\u0627\u0641\u064A\u060C ${fmt(sum.metresBuy)} \u0645.\u0637 \u0628\u0627\u0644\u0647\u0627\u0644\u0643.`);
+    else notes.push(`\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0637\u0648\u0627\u0644: ${fmt(sum.metresCut)} \u0645.\u0637.`);
+    if (sum.count > 0) notes.push(`\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u062F\u062F: ${fmt(sum.count, 0)} \u0639\u062F\u062F.`);
+    if (sum.labor > 0) {
+      const lu = section === "finishing" ? "\u0645\xB2" : "\u0645.\u0637";
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \u0644\u0644\u0648\u062D\u062F\u0629 \xD7 ${fmt(sum.laborQty)} ${lu} = ${fmt(sum.labor * sum.laborQty)} \u062C.\u0645.`);
+    }
+    if (sum.laborCount > 0 && sum.count > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.laborCount, 2)} \u062C.\u0645 \u0644\u0644\u0639\u062F\u062F \xD7 ${fmt(sum.count, 0)} = ${fmt(sum.laborCount * sum.count)} \u062C.\u0645.`);
+    }
+  }
+  return notes;
+}
+export function grandTotal(state) {
+  let cost = 0;
+  let priced = 0;
+  let lines = 0;
+  let sections = 0;
+  SECTIONS.forEach((section) => {
+    const sum = sectionSummary(section.id, state && state[section.id]);
+    cost += sum.cost;
+    priced += sum.priced;
+    lines += sum.lines;
+    if (sum.lines || sum.totalQty > 0) sections += 1;
+  });
+  return { cost, priced, lines, sections, unpriced: lines - priced };
+}
+export function reportText(state, dateLabel, owner) {
+  const out = owner ? [owner, "\u062D\u0635\u0631 \u0634\u0627\u0645\u0644 \xB7 " + dateLabel, ""] : ["\u062D\u0635\u0631 \u0634\u0627\u0645\u0644 \xB7 " + dateLabel, ""];
+  const grand = grandTotal(state);
+  let any = false;
+  SECTIONS.forEach((section) => {
+    const data = state && state[section.id] || {};
+    const sum = sectionSummary(section.id, data);
+    if (!sum.lines && !(sum.totalQty > 0)) return;
+    any = true;
+    out.push("\u25A0 " + section.title + " \xB7 " + partsText(sectionHeadline(section.id, sum)));
+    if (sum.cost > 0) out.push(`\u0627\u0644\u062A\u0643\u0644\u0641\u0629: ${money(sum.cost)} \u062C.\u0645` + (sum.priced < sum.lines ? " (\u0641\u064A \u0628\u0646\u0648\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631)" : ""));
+    (data.brackets || []).forEach((bracket, index) => {
+      const lines = bracket && bracket.lines || [];
+      if (!lines.length) return;
+      const bt = bracketTotals(section.id, bracket, sum.settings);
+      const head = section.id === "rebar" ? `${fmt(bt.qty)} \u0643\u062C\u0645` : section.id === "concrete" ? `${fmt(bt.qty)} \u0645\xB3` : itemsPhrase(bt.lines);
+      const showCost = bt.cost > 0 && !(section.id === "concrete" && sum.typedQty);
+      out.push(`\u0642\u0648\u0633 ${index + 1}: ${head}` + (showCost ? ` \xB7 ${money(bt.cost)} \u062C.\u0645` : ""));
+    });
+    sectionGroups(section.id, data).forEach((group) => {
+      out.push(
+        `${group.label}: ${fmt(group.qty, group.digits)} ${group.unit}` + (group.priced ? ` \xB7 ${money(group.cost)} \u062C.\u0645` : "")
+      );
+      group.lines.forEach((item) => out.push("   " + partsText(item.parts)));
+    });
+    sectionNotes(section.id, sum).forEach((note) => out.push(note));
+    out.push("");
+  });
+  if (!any) {
+    out.push("\u0645\u0641\u064A\u0634 \u0628\u0646\u0648\u062F \u0645\u0633\u062C\u0644\u0629.");
+    return out.join("\n");
+  }
+  out.push(`\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645: ${money(grand.cost)} \u062C.\u0645`);
+  if (grand.unpriced > 0) {
+    out.push(
+      `\u0641\u064A ${countPhrase(grand.unpriced, { one: "\u0628\u0646\u062F \u0648\u0627\u062D\u062F", two: "\u0628\u0646\u062F\u064A\u0646", few: "\u0628\u0646\u0648\u062F", many: "\u0628\u0646\u062F" })} \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631\u060C \u0645\u0634 \u062F\u0627\u062E\u0644\u064A\u0646 \u0641\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A.`
+    );
+  }
+  out.push("\u0627\u0644\u0623\u0633\u0639\u0627\u0631 \u0627\u0646\u062A \u0627\u0644\u0644\u064A \u0643\u062A\u0628\u062A\u0647\u0627\u060C \u0648\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0639\u0627\u0631\u0641 \u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0633\u0648\u0642.");
+  return out.join("\n");
+}

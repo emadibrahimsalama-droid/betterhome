@@ -1,0 +1,107 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { supabase, isConfigured } from '../data/supabase';
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+}
+
+interface AuthContextValue {
+  user: AuthUser | null;
+  loading: boolean;
+  configured: boolean;
+  error: string | null;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<{ needsConfirmation: boolean }>;
+  signOut: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!alive) return;
+        const session = data.session;
+        setUser(session?.user ? { id: session.user.id, email: session.user.email ?? null } : null);
+      })
+      .finally(() => alive && setLoading(false));
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ? { id: session.user.id, email: session.user.email ?? null } : null);
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      loading,
+      configured: isConfigured,
+      error,
+      async signIn(email, password) {
+        setError(null);
+        if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
+        const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (err) {
+          setError(err.message);
+          throw err;
+        }
+      },
+      async signUp(email, password, fullName) {
+        setError(null);
+        if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
+        const { data, error: err } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: fullName ? { full_name: fullName } : undefined },
+        });
+        if (err) {
+          setError(err.message);
+          throw err;
+        }
+        return { needsConfirmation: !data.session };
+      },
+      async signOut() {
+        if (!supabase) return;
+        await supabase.auth.signOut();
+      },
+      async resetPassword(email) {
+        setError(null);
+        if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
+        const { error: err } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: window.location.origin + window.location.pathname,
+        });
+        if (err) {
+          setError(err.message);
+          throw err;
+        }
+      },
+    }),
+    [user, loading, error],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}

@@ -1,0 +1,55 @@
+// The project API: everything the app does against the database goes through
+// here. Failures are returned, never swallowed silently, so the screen can say
+// what happened instead of pretending the data was saved.
+
+import { supabase, isConfigured } from './supabase';
+import type { WireDoc } from './doc';
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  client: string | null;
+  status: string;
+  updated_at: string;
+}
+
+function client() {
+  if (!supabase || !isConfigured) throw new Error('SUPABASE_NOT_CONFIGURED');
+  return supabase;
+}
+
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const { data, error } = await client()
+    .from('projects')
+    .select('id,name,client,status,updated_at')
+    .order('updated_at', { ascending: false });
+  if (error) throw error;
+  return (data || []) as ProjectSummary[];
+}
+
+export async function createProject(name = 'مشروع جديد'): Promise<string> {
+  const { data, error } = await client().rpc('create_project', { p_name: name });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function loadProjectDoc(projectId: string): Promise<WireDoc> {
+  const { data, error } = await client().rpc('get_project_doc', { p_project_id: projectId });
+  if (error) throw error;
+  return data as WireDoc;
+}
+
+export async function saveProjectDoc(projectId: string, wire: Omit<WireDoc, 'project'> & { project: WireDoc['project'] }): Promise<void> {
+  const { error } = await client().rpc('save_project_doc', { p_project_id: projectId, p_doc: wire });
+  if (error) throw error;
+}
+
+export async function renameProject(projectId: string, name: string): Promise<void> {
+  const { error } = await client().from('projects').update({ name }).eq('id', projectId);
+  if (error) throw error;
+}
+
+export async function archiveProject(projectId: string): Promise<void> {
+  const { error } = await client().from('projects').update({ status: 'archived' }).eq('id', projectId);
+  if (error) throw error;
+}

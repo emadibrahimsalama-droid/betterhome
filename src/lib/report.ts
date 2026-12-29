@@ -1,0 +1,654 @@
+// The report: an A4 PDF built byte by byte and an .xlsx workbook built the
+// same way, so both work offline with no dependency.
+
+export const PAGE_W = 794;
+export const PAGE_H = 1123;
+export const MARGIN = 40;
+export const CONTENT_W = PAGE_W - MARGIN * 2;
+export const CONTENT_H = PAGE_H - MARGIN * 2 - 44;
+export const SCALE = 2;
+export const FONT = "Arial, 'Segoe UI', Tahoma, 'Noto Naskh Arabic', sans-serif";
+export function esc(value) {
+  return String(value === null || value === void 0 ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+export function num(value, digits) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "0";
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  }).format(n);
+}
+export function money2(value) {
+  if (value === null || value === void 0) return "";
+  return num(value, 0);
+}
+export const COLS = [
+  { key: "item", label: "\u0627\u0644\u0628\u0646\u062F", width: 150, align: "start" },
+  { key: "desc", label: "\u0627\u0644\u0648\u0635\u0641", width: 236, align: "start" },
+  { key: "qty", label: "\u0627\u0644\u0643\u0645\u064A\u0629", width: 74, align: "end" },
+  { key: "unit", label: "\u0627\u0644\u0648\u062D\u062F\u0629", width: 56, align: "center" },
+  { key: "price", label: "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629", width: 94, align: "end" },
+  { key: "cost", label: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", width: 104, align: "end" }
+];
+export const CELL = "padding:7px 8px;border-bottom:1px solid #e6e1dc;font-size:11px;line-height:16px;";
+export const HEAD = "padding:8px;background:#f4efea;border-bottom:1px solid #d8d0c8;font-size:11px;font-weight:bold;";
+export function rowHtml(row, section) {
+  const cells = [
+    `<div style="${CELL}font-weight:bold">${esc(section)}<br/><span style="font-weight:normal;color:#5c5550">${esc(row.item)}</span></div>`,
+    `<div style="${CELL}color:#3d3733">${esc(row.desc)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr">${num(row.qty, row.unit === "\u0639\u062F\u062F" ? 0 : 2)}</div>`,
+    `<div style="${CELL}text-align:center">${esc(row.unit)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr">${row.price === null ? "" : num(row.price, 2)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr;font-weight:bold">${money2(row.cost)}</div>`
+  ];
+  return `<div style="display:flex;border-right:1px solid #e6e1dc;border-left:1px solid #e6e1dc">${COLS.map(
+    (col, index) => `<div style="flex:0 0 ${col.width}px;max-width:${col.width}px">${cells[index]}</div>`
+  ).join("")}</div>`;
+}
+export function tableHeadHtml() {
+  return `<div style="display:flex;background:#f4efea;border:1px solid #d8d0c8;border-bottom:0">${COLS.map(
+    (col) => `<div style="flex:0 0 ${col.width}px;max-width:${col.width}px;${HEAD}text-align:${col.align === "end" ? "left" : col.align === "center" ? "center" : "right"}">${esc(col.label)}</div>`
+  ).join("")}</div>`;
+}
+export function coverHtml(model) {
+  return `<div style="display:flex;align-items:center;gap:16px;padding-bottom:14px;border-bottom:2px solid #0f6b5f">
+      <img src="${model.logo}" alt="" style="width:128px;height:auto" />
+      <div style="flex:1">
+          <div style="font-size:20px;font-weight:bold;color:#1c1917">${esc(model.title)}</div>
+          <div style="font-size:13px;color:#5c4133;margin-top:4px">${esc(model.company)}</div>
+          <div style="font-size:16px;font-weight:bold;color:#2A1810;margin-top:6px;letter-spacing:0.01em" dir="rtl">${esc(model.owner)}</div>
+          <div style="font-size:13px;font-weight:bold;color:#2A1810;margin-top:2px;text-align:right" dir="ltr">${esc(model.phone)}</div>
+          <div style="font-size:12px;color:#6b625c;margin-top:4px">${esc(model.date)}</div>
+      </div>
+      <div style="text-align:left">
+          <div style="font-size:11px;color:#6b625c">\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645</div>
+          <div style="font-size:22px;font-weight:bold;color:#0f6b5f" dir="ltr">${money2(model.grand)}</div>
+          <div style="font-size:11px;color:#6b625c">\u062C.\u0645</div>
+      </div>
+  </div>`;
+}
+export function mixHtml(mix) {
+  const row = (cells, head2) => `<div style="display:flex;background:${head2 ? "#f4efea" : "#ffffff"};border:1px solid #e6e1dc;border-top:0">${cells.map(
+    (cell, index) => `<div style="flex:${index === 0 ? "2" : "1"};padding:6px 8px;font-size:10px;line-height:15px;${head2 ? "font-weight:bold;color:#3d3733;" : "color:#3d3733;"}">${cell}</div>`
+  ).join("")}</div>`;
+  const head = row(["\u0628\u0646\u062F \u0627\u0644\u062E\u0644\u0637\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0633\u0639\u0631", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629"], true);
+  const lines = mix.lines.map(
+    (line) => row(
+      [
+        esc(line.label),
+        esc(num(line.qty, 2)),
+        esc(line.unit),
+        `${esc(num(line.price, Number.isInteger(line.price) ? 0 : 2))} / ${esc(line.priceUnit)}`,
+        `${esc(money2(line.cost))} \u062C.\u0645`
+      ],
+      false
+    )
+  ).join("");
+  const total = `<div style="display:flex;justify-content:space-between;align-items:baseline;padding:8px 8px;border:1px solid #e6e1dc;border-top:0;background:#f8f5f2;font-size:11px;font-weight:bold"><span>\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 \u0645\u0646 \u0627\u0644\u062E\u0644\u0637\u0629</span><span dir="ltr">${money2(mix.total)} \u062C.\u0645 / \u0645\xB3</span></div>`;
+  return `<div style="margin:10px 0 0"><div style="font-size:11px;font-weight:bold;color:#1c1917;margin-bottom:4px">\u062E\u0644\u0637\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628</div>${head}${lines}${total}</div>`;
+}
+export function sectionHeadHtml(section) {
+  return `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:16px 0 8px">
+      <div style="font-size:14px;font-weight:bold;color:#1c1917">${esc(section.title)}</div>
+      <div style="font-size:11px;color:#3d3733">${esc(section.summary)}</div>
+  </div>` + tableHeadHtml();
+}
+export function subtotalHtml(section) {
+  return `<div style="display:flex;justify-content:space-between;align-items:baseline;padding:7px 8px;background:#f8f5f2;border:1px solid #e6e1dc;border-top:0;font-size:11px;font-weight:bold">
+      <span>\u0625\u062C\u0645\u0627\u0644\u064A ${esc(section.title)}</span>
+      <span dir="ltr">${section.subtotal === null ? "\u0645\u0646 \u063A\u064A\u0631 \u0623\u0633\u0639\u0627\u0631" : money2(section.subtotal) + " \u062C.\u0645"}</span>
+  </div>`;
+}
+export function notesHtml(section) {
+  if (!section.notes.length) return "";
+  return `<div style="padding:6px 8px 2px;font-size:10px;line-height:16px;color:#6b625c">${section.notes.map((note) => `<div>${esc(note)}</div>`).join("")}</div>`;
+}
+export function grandHtml(model) {
+  return `<div style="margin-top:18px;padding:14px 16px;background:#0f6b5f;color:#fff;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
+      <div style="font-size:14px;font-weight:bold">\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645</div>
+      <div style="font-size:22px;font-weight:bold" dir="ltr">${money2(model.grand)} \u062C.\u0645</div>
+  </div>
+  ${model.unpriced > 0 ? `<div style="margin-top:8px;font-size:10px;color:#6b625c">\u0641\u064A ${model.unpriced} \u0628\u0646\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631\u060C \u0645\u0634 \u062F\u0627\u062E\u0644\u064A\u0646 \u0641\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A.</div>` : ""}`;
+}
+export function measure(html) {
+  const holder = document.createElement("div");
+  holder.setAttribute("dir", "rtl");
+  holder.style.cssText = `position:fixed;top:-20000px;left:-20000px;width:${CONTENT_W}px;font-family:${FONT};background:#fff;`;
+  holder.innerHTML = html;
+  document.body.appendChild(holder);
+  const height = holder.getBoundingClientRect().height;
+  document.body.removeChild(holder);
+  return height;
+}
+export function buildBlocks(model) {
+  const blocks = [];
+  model.sections.forEach((section) => {
+    if (!section.rows.length) return;
+    blocks.push({ html: sectionHeadHtml(section), height: 0, kind: "section" });
+    section.rows.forEach((row) => {
+      blocks.push({ html: rowHtml(row, section.title), height: 0, kind: "row" });
+    });
+    blocks.push({ html: subtotalHtml(section), height: 0, kind: "subtotal" });
+    if (section.id === "concrete" && model.mix && model.mix.filled) {
+      blocks.push({ html: mixHtml(model.mix), height: 0, kind: "mix" });
+    }
+    const notes = notesHtml(section);
+    if (notes) blocks.push({ html: notes, height: 0, kind: "notes" });
+  });
+  blocks.push({ html: grandHtml(model), height: 0, kind: "grand" });
+  blocks.forEach((block) => {
+    block.height = measure(block.html);
+  });
+  return blocks;
+}
+export function paginate(blocks, cover) {
+  const pages = [];
+  let current = [cover];
+  let used = cover.height;
+  let lastKind = "cover";
+  blocks.forEach((block) => {
+    if (used + block.height > CONTENT_H && current.length) {
+      pages.push(current);
+      current = [];
+      used = 0;
+      if (lastKind === "row") {
+        const head = { html: tableHeadHtml(), height: 0, kind: "head" };
+        head.height = measure(head.html);
+        current.push(head);
+        used += head.height;
+      }
+    }
+    current.push(block);
+    used += block.height;
+    lastKind = block.kind;
+  });
+  if (current.length) pages.push(current);
+  return pages;
+}
+export function pageHtml(model, blocks, index, total) {
+  const body = blocks.map((block) => block.html).join("");
+  return `<div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="position:relative;width:${PAGE_W}px;height:${PAGE_H}px;box-sizing:border-box;padding:${MARGIN}px;background:#ffffff;font-family:${FONT};color:#1c1917">
+      ${body}
+      <div style="position:absolute;bottom:18px;left:${MARGIN}px;right:${MARGIN}px;display:flex;justify-content:space-between;font-size:9px;color:#8a8078;border-top:1px solid #e6e1dc;padding-top:6px">
+          <span dir="rtl">${esc(model.owner)}</span>
+          <span>${esc(model.title)} \xB7 ${esc(model.date)}</span>
+          <span dir="ltr">${index + 1} / ${total}</span>
+      </div>
+  </div>`;
+}
+export function rasterize(html) {
+  return new Promise((resolve, reject) => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}"><foreignObject width="100%" height="100%">${html}</foreignObject></svg>`;
+    const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = PAGE_W * SCALE;
+      canvas.height = PAGE_H * SCALE;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        reject(new Error("no canvas"));
+        return;
+      }
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas);
+    };
+    image.onerror = () => reject(new Error("render failed"));
+    image.src = url;
+  });
+}
+export function jpegBytes(canvas) {
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+export function pdfFromPages(images) {
+  const parts = [];
+  let offset = 0;
+  const offsets = [];
+  const encoder = new TextEncoder();
+  const writeText = (text) => {
+    const bytes = encoder.encode(text);
+    parts.push(bytes);
+    offset += bytes.length;
+  };
+  writeText("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  const startObject = (id, header) => {
+    offsets[id] = offset;
+    writeText(`${id} 0 obj
+${header}
+`);
+  };
+  const endObject = () => writeText("endobj\n");
+  startObject(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  endObject();
+  const kids = images.map((_, index) => `${3 + index * 3} 0 R`).join(" ");
+  startObject(2, `<< /Type /Pages /Kids [${kids}] /Count ${images.length} >>`);
+  endObject();
+  const streamOf = (bytes) => {
+    const data = new Uint8Array(bytes.length + 1);
+    data.set(bytes);
+    data[bytes.length] = 10;
+    return data;
+  };
+  images.forEach((image, index) => {
+    const pageId = 3 + index * 3;
+    const contentId = pageId + 1;
+    const imageId = pageId + 2;
+    startObject(pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    endObject();
+    const content = streamOf(encoder.encode("q 595.28 0 0 841.89 0 0 cm /Im0 Do Q"));
+    startObject(contentId, `<< /Length ${content.length} >>
+stream`);
+    parts.push(content);
+    offset += content.length;
+    writeText("\nendstream\n");
+    endObject();
+    const data = streamOf(image.bytes);
+    startObject(
+      imageId,
+      `<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${data.length} >>
+stream`
+    );
+    parts.push(data);
+    offset += data.length;
+    writeText("\nendstream\n");
+    endObject();
+  });
+  const xrefOffset = offset;
+  const count = 3 + images.length * 3;
+  let xref = `xref
+0 ${count}
+0000000000 65535 f 
+`;
+  for (let id = 1; id < count; id += 1) {
+    xref += `${String(offsets[id] || 0).padStart(10, "0")} 00000 n 
+`;
+  }
+  writeText(xref);
+  writeText(`trailer
+<< /Size ${count} /Root 1 0 R >>
+startxref
+${xrefOffset}
+%%EOF
+`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+export async function buildPdf(model) {
+  const cover = { html: coverHtml(model), height: 0, kind: "cover" };
+  cover.height = measure(cover.html);
+  const blocks = buildBlocks(model);
+  const pages = paginate(blocks, cover);
+  const images = [];
+  for (let index = 0; index < pages.length; index += 1) {
+    const canvas = await rasterize(pageHtml(model, pages[index], index, pages.length));
+    images.push({ bytes: jpegBytes(canvas), width: canvas.width, height: canvas.height });
+  }
+  return pdfFromPages(images);
+}
+export const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+export function crc32(bytes) {
+  let crc = 4294967295;
+  for (let index = 0; index < bytes.length; index += 1) {
+    crc = CRC_TABLE[(crc ^ bytes[index]) & 255] ^ crc >>> 8;
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+export function zip(files) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  files.forEach((file) => {
+    const nameBytes = encoder.encode(file.name);
+    const crc = crc32(file.data);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const view = new DataView(local.buffer);
+    view.setUint32(0, 67324752, true);
+    view.setUint16(4, 20, true);
+    view.setUint16(6, 2048, true);
+    view.setUint16(8, 0, true);
+    view.setUint16(10, 0, true);
+    view.setUint16(12, 0, true);
+    view.setUint32(14, crc, true);
+    view.setUint32(18, file.data.length, true);
+    view.setUint32(22, file.data.length, true);
+    view.setUint16(26, nameBytes.length, true);
+    view.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    chunks.push(local, file.data);
+    const dir = new Uint8Array(46 + nameBytes.length);
+    const dview = new DataView(dir.buffer);
+    dview.setUint32(0, 33639248, true);
+    dview.setUint16(4, 20, true);
+    dview.setUint16(6, 20, true);
+    dview.setUint16(8, 2048, true);
+    dview.setUint16(10, 0, true);
+    dview.setUint16(12, 0, true);
+    dview.setUint16(14, 0, true);
+    dview.setUint32(16, crc, true);
+    dview.setUint32(20, file.data.length, true);
+    dview.setUint32(24, file.data.length, true);
+    dview.setUint16(28, nameBytes.length, true);
+    dview.setUint16(30, 0, true);
+    dview.setUint16(32, 0, true);
+    dview.setUint16(34, 0, true);
+    dview.setUint16(36, 0, true);
+    dview.setUint32(38, 0, true);
+    dview.setUint32(42, offset, true);
+    dir.set(nameBytes, 46);
+    central.push(dir);
+    offset += local.length + file.data.length;
+  });
+  let centralSize = 0;
+  central.forEach((dir) => {
+    chunks.push(dir);
+    centralSize += dir.length;
+  });
+  const end = new Uint8Array(22);
+  const eview = new DataView(end.buffer);
+  eview.setUint32(0, 101010256, true);
+  eview.setUint16(8, files.length, true);
+  eview.setUint16(10, files.length, true);
+  eview.setUint32(12, centralSize, true);
+  eview.setUint32(16, offset, true);
+  chunks.push(end);
+  return new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+export function column(index) {
+  let name = "";
+  let n = index;
+  while (n >= 0) {
+    name = String.fromCharCode(65 + n % 26) + name;
+    n = Math.floor(n / 26) - 1;
+  }
+  return name;
+}
+export function round2(value) {
+  if (value === null || value === void 0 || !Number.isFinite(value)) return null;
+  return Math.round(value * 100) / 100;
+}
+export function cellXml(ref, cell) {
+  const style = cell && cell.s ? ` s="${cell.s}"` : "";
+  if (!cell || cell.v === null || cell.v === void 0 || cell.v === "") return `<c r="${ref}"${style}/>`;
+  if (typeof cell.v === "number") return `<c r="${ref}"${style}><v>${cell.v}</v></c>`;
+  return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(cell.v)}</t></is></c>`;
+}
+export function sheetXml(rows, widths, options = {}) {
+  const body = rows.map((row, rowIndex) => {
+    const cells = row.map((cell, cellIndex) => cellXml(`${column(cellIndex)}${rowIndex + 1}`, cell)).join("");
+    const tall = options.heights && options.heights[rowIndex + 1];
+    const size = tall ? ` ht="${tall}" customHeight="1"` : "";
+    return `<row r="${rowIndex + 1}"${size}>${cells}</row>`;
+  }).join("");
+  const cols = widths.map((width, index) => `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join("");
+  const freeze = options.freeze ? `<pane ySplit="${options.freeze}" topLeftCell="A${options.freeze + 1}" activePane="bottomLeft" state="frozen"/>` : "";
+  const filter = options.filter ? `<autoFilter ref="${options.filter}"/>` : "";
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView rightToLeft="1" tabSelected="1" workbookViewId="0">${freeze}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData>${filter}<drawing r:id="rId1"/></worksheet>`;
+}
+export function logoBytes(dataUri) {
+  const comma = String(dataUri || "").indexOf(",");
+  if (comma === -1) return null;
+  try {
+    const binary = atob(dataUri.slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch (error) {
+    return null;
+  }
+}
+export function buildXlsx(model) {
+  const encoder = new TextEncoder();
+  const widths = [17, 22, 8, 8, 8, 9, 16, 11, 8, 13, 14];
+  const header = [
+    "\u0627\u0644\u0642\u0633\u0645",
+    "\u0627\u0644\u0628\u0646\u062F",
+    "\u0627\u0644\u0639\u062F\u062F",
+    "\u0627\u0644\u0637\u0648\u0644",
+    "\u0627\u0644\u0639\u0631\u0636",
+    "\u0627\u0644\u0627\u0631\u062A\u0641\u0627\u0639",
+    "\u0627\u0644\u0642\u0637\u0631/\u0627\u0644\u0645\u0642\u0627\u0633",
+    "\u0627\u0644\u0643\u0645\u064A\u0629",
+    "\u0627\u0644\u0648\u062D\u062F\u0629",
+    "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629",
+    "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A"
+  ];
+  const rows = [];
+  rows.push([null, null, { v: model.title, s: 2 }]);
+  rows.push([null, null, { v: model.company, s: 1 }]);
+  rows.push([null, null, { v: model.owner, s: 4 }]);
+  rows.push([null, null, { v: model.phone, s: 5 }]);
+  rows.push([null, null, { v: model.date, s: 1 }]);
+  rows.push([null, null, { v: "\u062C\u062F\u0648\u0644 \u0627\u0644\u062D\u0635\u0631: \u0643\u0644 \u0628\u0646\u062F \u0641\u064A \u0633\u0637\u0631\u060C \u0628\u0623\u0628\u0639\u0627\u062F\u0647 \u0648\u0643\u0645\u064A\u062A\u0647 \u0648\u0633\u0639\u0631\u0647", s: 1 }]);
+  rows.push([]);
+  rows.push(header.map((label) => ({ v: label, s: 3 })));
+  const firstItemRow = rows.length + 1;
+  let lastItemRow = firstItemRow - 1;
+  const used = model.sections.filter((section) => section.rows.length > 0);
+  used.forEach((section) => {
+    const bracketsUsed = new Set(section.rows.map((row) => row.bracket)).size;
+    section.rows.forEach((row) => {
+      const label = bracketsUsed > 1 && row.bracket ? `${row.item} \xB7 \u0642\u0648\u0633 ${row.bracket}` : row.item;
+      rows.push([
+        { v: section.title },
+        { v: label },
+        { v: round2(row.count === void 0 ? null : row.count) },
+        { v: round2(row.len === void 0 ? null : row.len) },
+        { v: round2(row.wid === void 0 ? null : row.wid) },
+        { v: round2(row.hgt === void 0 ? null : row.hgt) },
+        { v: row.size === void 0 ? null : row.size },
+        { v: round2(row.qty) },
+        { v: row.unit },
+        { v: round2(row.price) },
+        { v: round2(row.cost) }
+      ]);
+      lastItemRow = rows.length;
+    });
+    const groups = (section.groups || []).filter((group) => group.qty > 0);
+    if (groups.length > 1) {
+      rows.push([{ v: `\u0645\u0644\u062E\u0635 ${section.title}`, s: 1 }]);
+      groups.forEach((group) => {
+        rows.push([
+          { v: group.label },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          { v: round2(group.qty) },
+          { v: group.unit },
+          null,
+          { v: group.cost > 0 ? round2(group.cost) : null }
+        ]);
+      });
+    }
+    (section.notes || []).forEach((note) => {
+      rows.push([{ v: note }]);
+    });
+  });
+  rows.push([]);
+  used.forEach((section) => {
+    rows.push([{ v: `\u0625\u062C\u0645\u0627\u0644\u064A ${section.title}`, s: 1 }, null, null, null, null, null, null, null, null, null, { v: round2(section.subtotal), s: 1 }]);
+  });
+  if (model.mix && model.mix.filled) {
+    rows.push([]);
+    rows.push([{ v: "\u062E\u0644\u0637\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628", s: 1 }, null, null, null, null, null, null, null, null, null, { v: round2(model.mix.total), s: 1 }]);
+    rows.push([
+      { v: "\u0628\u0646\u062F \u0627\u0644\u062E\u0644\u0637\u0629", s: 3 },
+      { v: "\u0627\u0644\u0643\u0645\u064A\u0629", s: 3 },
+      { v: "\u0627\u0644\u0648\u062D\u062F\u0629", s: 3 },
+      { v: "\u0627\u0644\u0633\u0639\u0631", s: 3 },
+      { v: "\u0648\u062D\u062F\u0629 \u0627\u0644\u0633\u0639\u0631", s: 3 },
+      { v: "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", s: 3 }
+    ]);
+    model.mix.lines.forEach((line) => {
+      rows.push([
+        { v: line.label },
+        { v: round2(line.qty) },
+        { v: line.unit },
+        { v: round2(line.price) },
+        { v: line.priceUnit },
+        { v: round2(line.cost) }
+      ]);
+    });
+    rows.push([{ v: "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u062A\u0631 \u0627\u0644\u0645\u0643\u0639\u0628 (\u062C.\u0645 / \u0645\xB3)", s: 1 }, null, null, null, null, { v: round2(model.mix.total), s: 1 }]);
+    rows.push([{ v: "\u0625\u062C\u0645\u0627\u0644\u064A \u0643\u0645\u064A\u0629 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0629 (\u0645\xB3)", s: 1 }, null, null, null, null, { v: round2(model.mix.qty), s: 1 }]);
+    rows.push([{ v: "\u0625\u062C\u0645\u0627\u0644\u064A \u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0629 (\u062C.\u0645)", s: 1 }, null, null, null, null, { v: round2(model.mix.cost), s: 1 }]);
+  }
+  rows.push([]);
+  rows.push([
+    { v: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645", s: 1 },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    { v: round2(model.grand), s: 1 }
+  ]);
+  if (model.unpriced > 0) {
+    rows.push([{ v: `\u0641\u064A ${model.unpriced} \u0628\u0646\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631\u060C \u0645\u0634 \u062F\u0627\u062E\u0644\u064A\u0646 \u0641\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A.` }]);
+  }
+  const filter = lastItemRow >= firstItemRow ? `A${firstItemRow}:K${lastItemRow}` : void 0;
+  const files = [
+    {
+      name: "[Content_Types].xml",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`)
+    },
+    {
+      name: "_rels/.rels",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
+    },
+    {
+      name: "xl/workbook.xml",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="\u0627\u0644\u062D\u0635\u0631" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`)
+    },
+    {
+      name: "xl/styles.xml",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="5"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="16"/><color rgb="FF2A1810"/><name val="Arial"/></font><font><b/><sz val="12"/><color rgb="FF2A1810"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2EDE7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFD8D0C8"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`)
+    },
+    { name: "xl/worksheets/sheet1.xml", data: encoder.encode(sheetXml(rows, widths, { freeze: 7, filter, heights: { 1: 20, 3: 22, 4: 17 } })) },
+    {
+      name: "xl/worksheets/_rels/sheet1.xml.rels",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`)
+    },
+    {
+      name: "xl/drawings/drawing1.xml",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1524000" cy="952500"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="\u0634\u0639\u0627\u0631 \u0627\u0644\u0645\u0628\u0627\u0646\u064A"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`)
+    },
+    {
+      name: "xl/drawings/_rels/drawing1.xml.rels",
+      data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/></Relationships>`)
+    }
+  ];
+  const logo = logoBytes(model.logo);
+  if (logo) files.push({ name: "xl/media/logo.png", data: logo });
+  return zip(files);
+}
+export function readBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      resolve(comma === -1 ? "" : result.slice(comma + 1));
+    };
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+export async function saveBlob(blob, filename) {
+  const bridge = window.AndroidSaver;
+  if (bridge && typeof bridge.saveBlob === "function") {
+    try {
+      const base64 = await readBase64(blob);
+      if (!base64) return false;
+      bridge.saveBlob(filename, base64, blob.type || "application/octet-stream");
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+  const nl = window.Neutralino;
+  if (nl) {
+    try {
+      if (!window.__nlReady) {
+        try { nl.init(); } catch (e) {}
+        window.__nlReady = true;
+      }
+      if (nl.os && nl.filesystem) {
+        const buf = await blob.arrayBuffer();
+        let dir = "";
+        try { dir = await nl.os.getPath("downloads"); } catch (e) { dir = ""; }
+        const folder = dir ? dir + "/HasrShamel" : "";
+        if (folder) { try { await nl.filesystem.createDirectory(folder); } catch (e) {} }
+        const target = folder ? folder + "/" + filename : filename;
+        await nl.filesystem.writeBinaryFile(target, new Uint8Array(buf));
+        return true;
+      }
+    } catch (error) {
+      return false;
+    }
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (error) {
+      }
+    }, 5e3);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+export function inFrame() {
+  try {
+    return window.self !== window.top;
+  } catch (error) {
+    return true;
+  }
+}
+
+// ../tmp/offline/shim-jsx.js
