@@ -2,6 +2,8 @@
 // electrical/plumbing and finishing. Recovered from the shipped build and
 // verified statement-for-statement against it.
 
+import { computeGrid, surveyBounds, type GridResult, type SurveyPoint } from "./survey";
+
 export const SECTIONS = [
   { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
   { id: "dig", label: "\u062D\u0641\u0631", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631", unit: "\u0645\u00B3" },
@@ -311,6 +313,53 @@ export function gridCalc(data) {
     .split(/[^0-9.]+/)
     .map((piece) => Number(piece))
     .filter((value) => Number.isFinite(value));
+  const factor = pct(parseNum(d.factor) || 0);
+  const price = priceNum(parseNum(d.price) || 0);
+  const labor = priceNum(parseNum(d.labor) || 0);
+
+  // a survey file turns the section into a real grid: every cell gets a ground
+  // level from the points, and its cut or fill against the design level
+  const survey = surveyPoints(d.survey);
+  const bounds = surveyBounds(survey);
+  const size = parseNum(d.gridSize) || 5;
+  const designTyped = parseNum(d.design);
+  const design = Number.isFinite(designTyped) ? designTyped : bounds ? bounds.avgZ : NaN;
+  const computed = survey.length >= 3 && Number.isFinite(design) ? computeGrid(survey, size, design) : null;
+
+  if (computed) {
+    const cut = computed.cutTotal;
+    const fill = computed.fillTotal;
+    const buy = cut * (1 + factor / 100);
+    return {
+      count: survey.length,
+      sum: survey.reduce((total, point) => total + point.z, 0),
+      avg: bounds ? bounds.avgZ : 0,
+      level: design,
+      area: computed.area,
+      depth: bounds ? bounds.avgZ - design : 0,
+      cut,
+      fill,
+      net: computed.netTotal,
+      factor,
+      buy,
+      price,
+      labor,
+      cost: buy * price,
+      laborCost: buy * labor,
+      total: buy * price + buy * labor,
+      survey: true,
+      points: survey,
+      bounds,
+      size: computed.size,
+      design,
+      cells: computed.cellsInside,
+      cellsOutside: computed.cellsOutside,
+      grid: computed as GridResult,
+      minGround: computed.minGround,
+      maxGround: computed.maxGround
+    };
+  }
+
   const count = readings.length;
   const sum = readings.reduce((total, value) => total + value, 0);
   const avg = count ? sum / count : 0;
@@ -318,10 +367,7 @@ export function gridCalc(data) {
   const area = parseNum(d.area) || 0;
   const depth = Number.isFinite(level) && count ? avg - level : 0;
   const cut = depth > 0 ? depth * area : 0;
-  const factor = pct(parseNum(d.factor) || 0);
   const buy = cut * (1 + factor / 100);
-  const price = priceNum(parseNum(d.price) || 0);
-  const labor = priceNum(parseNum(d.labor) || 0);
   const cost = buy * price;
   const laborCost = buy * labor;
   return {
@@ -332,15 +378,43 @@ export function gridCalc(data) {
     area,
     depth,
     cut,
+    fill: 0,
+    net: cut,
     factor,
     buy,
     price,
     labor,
     cost,
     laborCost,
-    total: cost + laborCost
+    total: cost + laborCost,
+    survey: false,
+    points: [] as SurveyPoint[],
+    bounds,
+    size,
+    design: Number.isFinite(design) ? design : null,
+    cells: 0,
+    cellsOutside: 0,
+    grid: null as GridResult | null,
+    minGround: 0,
+    maxGround: 0
   };
 }
+
+// the saved survey: a list of {id, e, n, z}; anything else in the list is ignored
+export function surveyPoints(raw): SurveyPoint[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SurveyPoint[] = [];
+  raw.forEach((item, index) => {
+    if (!item || typeof item !== "object") return;
+    const e = Number(item.e);
+    const n = Number(item.n);
+    const z = Number(item.z);
+    if (!Number.isFinite(e) || !Number.isFinite(n) || !Number.isFinite(z)) return;
+    out.push({ id: String(item.id == null ? index + 1 : item.id), e, n, z });
+  });
+  return out;
+}
+
 export function gridSummary(data) {
   const g = gridCalc(data);
   const s = settingsOf("grid", data);
@@ -620,6 +694,18 @@ export function sectionNotes(section, sum) {
   const waste = sum.settings.wastage;
   if (section === "grid") {
     const g = sum.grid || gridCalc({});
+    if (g.survey) {
+      // a surveyed grid is described by its points and its cells, not by an
+      // average depth times an area
+      notes.push(`\u0631\u0641\u0639 \u0645\u0633\u0627\u062D\u064A: ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629\u060C \u0648\u0645\u0646\u0627\u0633\u064A\u0628 \u0627\u0644\u0646\u0642\u0627\u0637 \u0645\u0646 ${fmt(g.bounds ? g.bounds.minZ : g.minGround, 3)} \u0625\u0644\u0649 ${fmt(g.bounds ? g.bounds.maxZ : g.maxGround, 3)} \u0645.`);
+      notes.push(`\u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645: ${fmt(g.cells, 0)} \u062E\u0627\u0646\u0629 \u062F\u0627\u062E\u0644 \u0627\u0644\u0631\u0641\u0639 (${fmt(g.area, 0)} \u0645\xB2)\u060C \u0648\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645.`);
+      notes.push(`\u0627\u0644\u062D\u0641\u0631 ${fmt(g.cut, 2)} \u0645\xB3 \u0648\u0627\u0644\u0631\u062F\u0645 ${fmt(g.fill, 2)} \u0645\xB3\u060C \u0648\u0627\u0644\u0635\u0627\u0641\u064A ${fmt(Math.abs(g.net), 2)} \u0645\xB3 ${g.net >= 0 ? "\u062D\u0641\u0631" : "\u0631\u062F\u0645"}.`);
+      if (g.cellsOutside > 0) {
+        notes.push(`${fmt(g.cellsOutside, 0)} \u062E\u0627\u0646\u0629 \u0628\u0631\u0651\u0647 \u062D\u062F\u0648\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062D\u0633\u0628\u0629.`);
+      }
+      if (g.factor > 0) notes.push(`\u0632\u064A\u0627\u062F\u0629 \u0627\u0646\u062A\u0641\u0627\u0634 ${fmt(g.factor, 0)}% \u0645\u062D\u0633\u0648\u0628\u0629 \u0639\u0644\u0649 \u0627\u0644\u062D\u0641\u0631.`);
+      return notes;
+    }
     notes.push(`\u0639\u062F\u062F \u0627\u0644\u0642\u0631\u0627\u0621\u0627\u062A: ${fmt(g.count, 0)} \u0642\u0631\u0627\u0621\u0629\u060C \u0648\u0645\u062C\u0645\u0648\u0639\u0647\u0627 ${fmt(g.sum, 3)} \u0645.`);
     notes.push(`\u0627\u0644\u0645\u062A\u0648\u0633\u0637 ${fmt(g.avg, 3)} \u0645\u060C \u0648\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062D\u0641\u0631 ${g.level === null ? "\u0645\u0634 \u0645\u062D\u062F\u062F" : fmt(g.level, 3) + " \u0645"}.`);
     notes.push(`\u0639\u0645\u0642 \u0627\u0644\u062D\u0641\u0631 ${fmt(Math.max(g.depth, 0), 3)} \u0645 \xD7 \u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 2)} \u0645\xB2 = ${fmt(g.cut)} \u0645\xB3\u060C \u0648\u0628\u0639\u062F \u0627\u0644\u0627\u0646\u062A\u0641\u0627\u0634 ${fmt(g.factor, 0)}% \u0628\u0642\u0649 ${fmt(g.buy)} \u0645\xB3.`);

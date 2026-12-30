@@ -1,0 +1,313 @@
+// SDR survey import and the grid budget it feeds.
+//
+// A survey file from a total station (SDR33) lists the measured points: an id,
+// an easting, a northing and a level. The app turns those points into the grid
+// budget (ميزانية شبكية): a square grid over the surveyed area, a ground level
+// for each cell interpolated from the points, and the cut or fill of that cell
+// against the design level.
+//
+// Two rules keep the numbers honest:
+//   - a cell counts only when its centre falls inside the surveyed boundary, so
+//     the area outside the survey is never quietly billed as cut or fill;
+//   - cells outside are kept in the result and marked, so the app can say how
+//     much of the grid it could not cover.
+
+export interface SurveyPoint {
+  id: string;
+  e: number;
+  n: number;
+  z: number;
+}
+
+export interface SdrParse {
+  points: SurveyPoint[];
+  skipped: number;
+  format: string;
+  job: string;
+}
+
+// SDR33 fixed-width records. 08TP carries the points:
+//   08TP + id(16) + easting(16) + northing(16) + level(16) + code
+// Other record types (00NM header, 10NM job, 06NM scale, 01NM instrument,
+// 03NM heights) are read for the header only and otherwise ignored.
+export function parseSdr(text: string): SdrParse {
+  const clean = String(text || '').replace(/\r\n?/g, '\n');
+  const lines = clean.split('\n');
+  const points: SurveyPoint[] = [];
+  let skipped = 0;
+  let format = '';
+  let job = '';
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    if (!line) continue;
+    const code = line.slice(0, 2);
+    if (code === '00') {
+      const match = /SDR\s*33[^\n]*/i.exec(line);
+      if (match) format = match[0].trim();
+      continue;
+    }
+    if (code === '10') {
+      job = line.slice(4, 20).trim();
+      continue;
+    }
+    if (code !== '08') continue;
+    const rest = line.slice(4);
+    const id = rest.slice(0, 16).trim();
+    const e = Number(rest.slice(16, 32).trim());
+    const n = Number(rest.slice(32, 48).trim());
+    const z = Number(rest.slice(48, 64).trim());
+    if (!Number.isFinite(e) || !Number.isFinite(n) || !Number.isFinite(z)) {
+      skipped += 1;
+      continue;
+    }
+    points.push({ id: id || String(points.length + 1), e, n, z });
+  }
+  return { points, skipped, format: format || 'SDR33', job };
+}
+
+export interface SurveyBounds {
+  count: number;
+  minE: number;
+  maxE: number;
+  minN: number;
+  maxN: number;
+  minZ: number;
+  maxZ: number;
+  avgZ: number;
+}
+
+export function surveyBounds(points: SurveyPoint[]): SurveyBounds | null {
+  if (!points || points.length === 0) return null;
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity, minZ = Infinity, maxZ = -Infinity, sum = 0;
+  for (const p of points) {
+    if (p.e < minE) minE = p.e;
+    if (p.e > maxE) maxE = p.e;
+    if (p.n < minN) minN = p.n;
+    if (p.n > maxN) maxN = p.n;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+    sum += p.z;
+  }
+  return { count: points.length, minE, maxE, minN, maxN, minZ, maxZ, avgZ: sum / points.length };
+}
+
+// Convex hull (monotone chain) of the surveyed points, used as the boundary.
+export function convexHull(points: SurveyPoint[]): Array<{ e: number; n: number }> {
+  const sorted = points
+    .map((p) => ({ e: p.e, n: p.n }))
+    .sort((a, b) => (a.e === b.e ? a.n - b.n : a.e - b.e));
+  if (sorted.length < 3) return sorted;
+  const cross = (o: any, a: any, b: any) => (a.e - o.e) * (b.n - o.n) - (a.n - o.n) * (b.e - o.e);
+  const lower: Array<{ e: number; n: number }> = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Array<{ e: number; n: number }> = [];
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function insideHull(hull: Array<{ e: number; n: number }>, e: number, n: number): boolean {
+  if (hull.length < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < hull.length; i += 1) {
+    const a = hull[i];
+    const b = hull[(i + 1) % hull.length];
+    const value = (b.e - a.e) * (n - a.n) - (b.n - a.n) * (e - a.e);
+    if (Math.abs(value) < 1e-9) continue; // on the edge: still inside
+    const next = value > 0 ? 1 : -1;
+    if (sign === 0) sign = next;
+    else if (sign !== next) return false;
+  }
+  return true;
+}
+
+// Ground level at a point: a plane fitted to the nearest shots (least squares),
+// which is exact on a flat or evenly sloping site and follows the ground
+// between shots instead of flattening towards the nearest reading. When the
+// neighbours are a straight line the fit has no unique plane, so the weighted
+// average of the nearest shots is used instead.
+function interpolate(points: SurveyPoint[], e: number, n: number, nearest = 8): number {
+  const near = points
+    .map((p) => ({ p, d2: (p.e - e) * (p.e - e) + (p.n - n) * (p.n - n) }))
+    .sort((a, b) => a.d2 - b.d2)
+    .slice(0, Math.min(nearest, points.length));
+  if (near.length === 0) return 0;
+  if (near[0].d2 < 1e-12) return near[0].p.z;
+  if (near.length < 3) return near[0].p.z;
+
+  // normal equations for z = a + b*de + c*dn, centred on the cell
+  let s1 = 0, se = 0, sn = 0, see = 0, snn = 0, sen = 0, sz = 0, sez = 0, snz = 0;
+  for (const item of near) {
+    const de = item.p.e - e;
+    const dn = item.p.n - n;
+    const z = item.p.z;
+    s1 += 1;
+    se += de;
+    sn += dn;
+    see += de * de;
+    snn += dn * dn;
+    sen += de * dn;
+    sz += z;
+    sez += de * z;
+    snz += dn * z;
+  }
+  const m = [
+    [s1, se, sn],
+    [se, see, sen],
+    [sn, sen, snn],
+  ];
+  const rhs = [sz, sez, snz];
+  const solved = solve3(m, rhs);
+  if (solved) {
+    const [a, b, c] = solved;
+    const value = a + b * 0 + c * 0; // the plane at the cell centre
+    if (Number.isFinite(value)) return value;
+  }
+  let weightSum = 0;
+  let valueSum = 0;
+  for (const item of near) {
+    const w = 1 / (item.d2 * item.d2);
+    weightSum += w;
+    valueSum += w * item.p.z;
+  }
+  return weightSum > 0 ? valueSum / weightSum : near[0].p.z;
+}
+
+// Gaussian elimination with partial pivoting for a 3x3 system.
+function solve3(m: number[][], rhs: number[]): [number, number, number] | null {
+  const a = [
+    [m[0][0], m[0][1], m[0][2], rhs[0]],
+    [m[1][0], m[1][1], m[1][2], rhs[1]],
+    [m[2][0], m[2][1], m[2][2], rhs[2]],
+  ];
+  for (let col = 0; col < 3; col += 1) {
+    let pivot = col;
+    for (let row = col + 1; row < 3; row += 1) {
+      if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) pivot = row;
+    }
+    if (Math.abs(a[pivot][col]) < 1e-12) return null;
+    if (pivot !== col) {
+      const tmp = a[pivot];
+      a[pivot] = a[col];
+      a[col] = tmp;
+    }
+    for (let row = col + 1; row < 3; row += 1) {
+      const factor = a[row][col] / a[col][col];
+      for (let k = col; k < 4; k += 1) a[row][k] -= factor * a[col][k];
+    }
+  }
+  const x = [0, 0, 0];
+  for (let row = 2; row >= 0; row -= 1) {
+    let sum = a[row][3];
+    for (let k = row + 1; k < 3; k += 1) sum -= a[row][k] * x[k];
+    x[row] = sum / a[row][row];
+  }
+  if (x.some((value) => !Number.isFinite(value))) return null;
+  return [x[0], x[1], x[2]];
+}
+
+export interface GridCell {
+  i: number; // column index (easting)
+  j: number; // row index (northing)
+  e: number; // centre easting
+  n: number; // centre northing
+  ground: number | null;
+  cut: number;
+  fill: number;
+  inside: boolean;
+}
+
+export interface GridResult {
+  size: number;
+  design: number;
+  cols: number;
+  rows: number;
+  originE: number;
+  originN: number;
+  cells: GridCell[];
+  cutTotal: number;
+  fillTotal: number;
+  netTotal: number;
+  area: number;
+  cellsInside: number;
+  cellsOutside: number;
+  minGround: number;
+  maxGround: number;
+  maxCut: number;
+  maxFill: number;
+}
+
+export function computeGrid(points: SurveyPoint[], size: number, design: number): GridResult | null {
+  const bounds = surveyBounds(points);
+  if (!bounds) return null;
+  const step = Number(size) > 0 ? Number(size) : 5;
+  // the grid starts on a round coordinate below the survey, so the cells line up
+  // with the site and stay put when the survey is re-imported
+  const originE = Math.floor(bounds.minE / step) * step;
+  const originN = Math.floor(bounds.minN / step) * step;
+  const cols = Math.ceil((bounds.maxE - originE) / step);
+  const rows = Math.ceil((bounds.maxN - originN) / step);
+  const hull = convexHull(points);
+  const cells: GridCell[] = [];
+  let cutTotal = 0;
+  let fillTotal = 0;
+  let cellsInside = 0;
+  let cellsOutside = 0;
+  let minGround = Infinity;
+  let maxGround = -Infinity;
+  let maxCut = 0;
+  let maxFill = 0;
+  const area = step * step;
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const e = originE + (i + 0.5) * step;
+      const n = originN + (j + 0.5) * step;
+      const inside = insideHull(hull, e, n);
+      const ground = inside ? interpolate(points, e, n) : null;
+      let cut = 0;
+      let fill = 0;
+      if (inside && ground !== null) {
+        const depth = ground - design;
+        if (depth > 0) cut = depth * area;
+        else fill = -depth * area;
+        cutTotal += cut;
+        fillTotal += fill;
+        cellsInside += 1;
+        if (ground < minGround) minGround = ground;
+        if (ground > maxGround) maxGround = ground;
+        if (cut > maxCut) maxCut = cut;
+        if (fill > maxFill) maxFill = fill;
+      } else {
+        cellsOutside += 1;
+      }
+      cells.push({ i, j, e, n, ground, cut, fill, inside });
+    }
+  }
+  return {
+    size: step,
+    design,
+    cols,
+    rows,
+    originE,
+    originN,
+    cells,
+    cutTotal,
+    fillTotal,
+    netTotal: cutTotal - fillTotal,
+    area: cellsInside * area,
+    cellsInside,
+    cellsOutside,
+    minGround: Number.isFinite(minGround) ? minGround : 0,
+    maxGround: Number.isFinite(maxGround) ? maxGround : 0,
+    maxCut,
+    maxFill,
+  };
+}

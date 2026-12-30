@@ -63,7 +63,17 @@ export function normalize(raw: any): any {
       mix: saved.mix && typeof saved.mix === "object" ? { ...saved.mix } : {},
       readings: saved.readings === void 0 || saved.readings === null ? "" : String(saved.readings),
       level: saved.level === void 0 || saved.level === null ? "" : String(saved.level),
-      area: saved.area === void 0 || saved.area === null ? "" : String(saved.area)
+      area: saved.area === void 0 || saved.area === null ? "" : String(saved.area),
+      // the imported survey, its grid size and the design level it is measured
+      // against; kept as plain numbers so a saved project reloads exactly
+      survey: Array.isArray(saved.survey)
+        ? saved.survey
+            .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)) && Number.isFinite(Number(point.z)))
+            .map((point, index) => ({ id: String(point.id == null ? index + 1 : point.id), e: Number(point.e), n: Number(point.n), z: Number(point.z) }))
+        : [],
+      surveyName: saved.surveyName === void 0 || saved.surveyName === null ? "" : String(saved.surveyName),
+      gridSize: saved.gridSize === void 0 || saved.gridSize === null ? "5" : String(saved.gridSize),
+      design: saved.design === void 0 || saved.design === null ? "" : String(saved.design)
     };
   });
   return out;
@@ -175,7 +185,41 @@ export function reportModelFrom(norm, projectName, dateLabel) {
     });
     if (item.id === "grid") {
       const g = part.grid || {};
-      if (g.count) {
+      if (g.survey) {
+        const where = `${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645\u064A ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0627\u0644\u0645\u063A\u0637\u0627\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
+        if (g.cut > 0) {
+          rows.push({
+            bracket: 1,
+            item: "\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",
+            desc: where,
+            qty: g.buy,
+            unit: "\u0645\xB3",
+            price: g.price || null,
+            cost: g.price ? g.buy * g.price : null,
+            count: g.points.length,
+            len: null,
+            wid: null,
+            hgt: null,
+            size: null
+          });
+        }
+        if (g.fill > 0) {
+          rows.push({
+            bracket: 1,
+            item: "\u0631\u062F\u0645 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",
+            desc: `${where} \xB7 \u0635\u0627\u0641\u064A ${fmt(g.net, 2)} \u0645\xB3`,
+            qty: g.fill,
+            unit: "\u0645\xB3",
+            price: null,
+            cost: null,
+            count: null,
+            len: null,
+            wid: null,
+            hgt: null,
+            size: null
+          });
+        }
+      } else if (g.count) {
         rows.push({
           bracket: 1,
           item: "\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",

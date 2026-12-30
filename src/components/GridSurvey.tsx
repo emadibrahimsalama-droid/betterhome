@@ -1,0 +1,199 @@
+// The surveyed grid: import an SDR file, choose the grid size and the design
+// level, and see the cut and fill of every cell. The plan carries the numbers so
+// the site can be checked against the paper before anything is priced.
+
+import { useMemo, useState } from 'react';
+import { gridCalc, fmt } from '../lib/calc';
+import { parseSdr } from '../lib/survey';
+
+const SIZES = ['1', '2', '5', '10', '20'];
+
+export function SurveyImport({ value, onChange }: { value: any; onChange: (patch: any) => void }) {
+  const [message, setMessage] = useState('');
+  const g = gridCalc(value);
+  const grid = g.grid;
+
+  const plan = useMemo(() => {
+    if (!grid) return null;
+    const cellPx = Math.max(14, Math.min(34, Math.floor(560 / Math.max(grid.cols, grid.rows))));
+    return { cellPx, width: grid.cols * cellPx, height: grid.rows * cellPx };
+  }, [grid]);
+
+  async function importFile(file: File | null) {
+    if (!file) return;
+    setMessage('');
+    try {
+      const text = await file.text();
+      const parsed = parseSdr(text);
+      if (parsed.points.length < 3) {
+        setMessage('الملف مافيهوش 3 نقاط صالحة على الأقل، فمش هينفع نحسب شبكة منه.');
+        return;
+      }
+      onChange({ survey: parsed.points, surveyName: file.name, design: '', gridSize: value.gridSize || '5' });
+      setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من ${file.name}${parsed.skipped ? ` · ${fmt(parsed.skipped, 0)} سطر مش مفهوم اتخطى` : ''}.`);
+    } catch {
+      setMessage('مش قادر أقرا الملف ده.');
+    }
+  }
+
+  return (
+    <div className="hz-survey">
+      <span className="hz-label">الرفع المساحي (SDR)</span>
+      <div className="hz-survey-import">
+        <label className="hz-file-btn">
+          استورد ملف SDR
+          <input
+            type="file"
+            accept=".sdr,.SDR,.txt"
+            onChange={(event) => {
+              void importFile(event.target.files?.[0] || null);
+              event.target.value = '';
+            }}
+          />
+        </label>
+        {g.points.length > 0 && (
+          <button type="button" className="hz-account-out" onClick={() => { onChange({ survey: [], surveyName: '', design: '' }); setMessage(''); }}>
+            امسح الرفع
+          </button>
+        )}
+        {value.surveyName && <span className="hz-hint hz-survey-name" dir="ltr">{value.surveyName}</span>}
+      </div>
+      {message && <p className="hz-copymsg" role="status">{message}</p>}
+
+      {g.survey && g.bounds && (
+        <>
+          <div className="hz-survey-facts">
+            <span>النقاط <b>{fmt(g.points.length, 0)}</b></span>
+            <span>الامتداد <b dir="ltr">{fmt(g.bounds.maxE - g.bounds.minE, 1)} × {fmt(g.bounds.maxN - g.bounds.minN, 1)}</b> م</span>
+            <span>المناسيب <b dir="ltr">{fmt(g.bounds.minZ, 3)} – {fmt(g.bounds.maxZ, 3)}</b> م</span>
+            <span>المتوسط <b>{fmt(g.bounds.avgZ, 3)}</b> م</span>
+          </div>
+
+          <div className="hz-fields hz-survey-controls">
+            <label className="hz-field">
+              <span className="hz-label">مقاس الشبكة (م)</span>
+              <select className="hz-input" value={value.gridSize || '5'} onChange={(event) => onChange({ gridSize: event.target.value })}>
+                {SIZES.map((size) => (
+                  <option value={size} key={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+            <label className="hz-field">
+              <span className="hz-label">منسوب التصميم (م)</span>
+              <input
+                className="hz-input"
+                inputMode="decimal"
+                dir="ltr"
+                value={value.design ?? ''}
+                placeholder={fmt(g.bounds.avgZ, 3)}
+                onChange={(event) => onChange({ design: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="hz-survey-actions">
+            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.avgZ.toFixed(3))) })}>
+              منسوب التصميم = متوسط الرفع
+            </button>
+            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.minZ.toFixed(3))) })}>
+              أقل منسوب
+            </button>
+            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.maxZ.toFixed(3))) })}>
+              أعلى منسوب
+            </button>
+          </div>
+
+          <div className="hz-grid-out hz-survey-out">
+            <span>الخلايا <b>{fmt(g.cells, 0)}</b> من <b>{fmt(g.cells + g.cellsOutside, 0)}</b></span>
+            <span>المساحة المغطاة <b>{fmt(g.area, 0)}</b> م²</span>
+            <span>حفر <b>{fmt(g.cut, 2)}</b> م³</span>
+            <span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>
+            <span>{g.net >= 0 ? 'حفر صافي' : 'ردم صافي'} <b>{fmt(Math.abs(g.net), 2)}</b> م³</span>
+          </div>
+
+          {g.cellsOutside > 0 && (
+            <p className="hz-survey-warn" role="status">
+              في {fmt(g.cellsOutside, 0)} خانة برّه حدود الرفع (معلّمة بالرمادي في الرسم) ومش داخلة في الحفر ولا الردم.
+              لو الموقع أكبر من الرفع، ارفع الناقص أو قلل مقاس الشبكة.
+            </p>
+          )}
+
+          {grid && plan && (
+            <div className="hz-plan-wrap">
+              <svg
+                className="hz-plan"
+                viewBox={`0 0 ${plan.width} ${plan.height}`}
+                width={plan.width}
+                height={plan.height}
+                role="img"
+                aria-label="مخطط الشبكة بالحفر والردم"
+              >
+                {grid.cells.map((cell) => {
+                  const x = cell.i * plan.cellPx;
+                  const y = (grid.rows - 1 - cell.j) * plan.cellPx;
+                  const fillColor = !cell.inside
+                    ? '#efe9e1'
+                    : cell.cut > 0
+                      ? `rgba(196, 90, 44, ${0.12 + 0.5 * (grid.maxCut ? cell.cut / grid.maxCut : 0)})`
+                      : cell.fill > 0
+                        ? `rgba(52, 96, 150, ${0.12 + 0.5 * (grid.maxFill ? cell.fill / grid.maxFill : 0)})`
+                        : '#f7f2ea';
+                  // no minus signs in the plan: the colour says which one it is
+                  const value = cell.inside ? (cell.cut > 0 ? cell.cut : cell.fill) : null;
+                  const isCut = cell.cut > 0;
+                  const showNumber = plan.cellPx >= 24;
+                  return (
+                    <g key={`${cell.i}-${cell.j}`}>
+                      <rect x={x} y={y} width={plan.cellPx} height={plan.cellPx} fill={fillColor} stroke="#d9cfc2" strokeWidth={0.5} />
+                      {showNumber && value !== null && (
+                        <text x={x + plan.cellPx / 2} y={y + plan.cellPx / 2 + 3} textAnchor="middle" fontSize={plan.cellPx * 0.32} fill="#4a3a2c">
+                          {Math.abs(value) < 0.05 ? '0' : `${isCut ? '+' : ''}${fmt(value, 1)}`}
+                        </text>
+                      )}
+                      {showNumber && value === null && (
+                        <text x={x + plan.cellPx / 2} y={y + plan.cellPx / 2 + 3} textAnchor="middle" fontSize={plan.cellPx * 0.32} fill="#b9a89a">
+                          —
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+              <p className="hz-hint">
+                البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية برّه حدود الرفع.
+                كل خانة {fmt(g.size, 0)} × {fmt(g.size, 0)} م = {fmt(g.size * g.size, 0)} م².
+              </p>
+            </div>
+          )}
+
+          <details className="hz-survey-table">
+            <summary>جدول الخانات ({fmt(g.cells + g.cellsOutside, 0)})</summary>
+            <div className="hz-survey-scroll">
+              <table dir="ltr">
+                <thead>
+                  <tr>
+                    <th>E</th>
+                    <th>N</th>
+                    <th>ground</th>
+                    <th>cut m³</th>
+                    <th>fill m³</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grid.cells.map((cell) => (
+                    <tr key={`${cell.i}-${cell.j}`} className={cell.inside ? undefined : 'is-out'}>
+                      <td>{fmt(cell.e, 2)}</td>
+                      <td>{fmt(cell.n, 2)}</td>
+                      <td>{cell.ground === null ? '—' : fmt(cell.ground, 3)}</td>
+                      <td>{cell.cut > 0 ? fmt(cell.cut, 2) : ''}</td>
+                      <td>{cell.fill > 0 ? fmt(cell.fill, 2) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
