@@ -133,9 +133,7 @@ export function LoginScreen() {
         <div className="err">{kicked ? kicked : error}</div>
         {note && <div className="note">{note}</div>}
 
-        <span className="lnk" onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setError(''); setNote(''); }}>
-          {mode === 'signup' ? 'عندي حساب، دخول' : 'حساب جديد'}
-        </span>
+        <span className="hint">الحسابات بتتعمل من لوحة المالك، ومش بتتفتح من هنا.</span>
         {mode === 'signin' && (
           <span className="lnk" onClick={() => { setMode('reset'); setError(''); setNote(''); }}>
             نسيت كلمة السر
