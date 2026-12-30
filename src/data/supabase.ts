@@ -16,7 +16,11 @@ export const supabase = isConfigured
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
-        storageKey: 'hasr-shamel-auth',
+        // the two apps live on the same site (…github.io/hasr-shamel and
+        // …github.io/betterhome), so each edition keeps its own stored session;
+        // one shared key made the second app open signed in with a login that
+        // belongs to the other project
+        storageKey: `hasr-shamel-auth-${import.meta.env.VITE_APP_EDITION || 'personal'}`,
       },
     })
   : null;
