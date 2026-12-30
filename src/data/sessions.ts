@@ -20,15 +20,42 @@ export function mySessionId(): string {
   return id;
 }
 
-// A device id that stays put: the same phone or browser keeps it across
-// sign-ins, so the owner's notification can say whether the device is new.
-export function deviceId(): string {
-  let id = window.localStorage.getItem(DEVICE_KEY);
-  if (!id) {
-    id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-    window.localStorage.setItem(DEVICE_KEY, id);
+// A device id that survives a reinstall.
+//
+// A random value in local storage was the obvious choice, but the storage belongs
+// to the app package: installing a new APK over the old one, or clearing the
+// app's data, wipes it and every sign-in then looks like a brand new device. So
+// the id is derived from signals the device reports about itself and stays the
+// same after the storage is gone. Two identical phones on the same browser
+// version would share it, which is the trade for surviving a reinstall.
+function fingerprint(): string {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const parts = [
+    nav.userAgent || '',
+    (nav as any).platform || '',
+    (nav.languages && nav.languages.length ? nav.languages.join(',') : nav.language) || '',
+    Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    String(nav.hardwareConcurrency || 0),
+    String(nav.deviceMemory || 0),
+    String(nav.maxTouchPoints || 0),
+    String(window.screen ? window.screen.colorDepth : 0),
+  ];
+  const text = parts.join('|');
+  let hash = 5381;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
   }
-  return id;
+  return `fp${hash.toString(36)}`;
+}
+
+export function deviceId(): string {
+  const derived = fingerprint();
+  try {
+    window.localStorage.setItem(DEVICE_KEY, derived);
+  } catch {
+    /* private mode: the derived id still works */
+  }
+  return derived;
 }
 
 export function deviceLabel(): string {
