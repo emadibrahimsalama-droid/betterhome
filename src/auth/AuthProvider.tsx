@@ -24,7 +24,11 @@ interface AuthContextValue {
   clearKicked: () => void;
 }
 
-const KICKED_MESSAGE = 'الحساب ده دخل من جهاز تاني، فالجلسة اللي هنا اتقفلت. لو انت اللي بتستخدمه، ادخل تاني من هنا.';
+const KICKED_MESSAGES = {
+  replaced: 'الحساب ده دخل من جهاز تاني، فالجلسة اللي هنا اتقفلت. لو انت اللي بتستخدمه، ادخل تاني من هنا.',
+  ended: 'المالك قفل الجلسة دي من لوحة المالك. لو لسه محتاج تدخل، ادخل تاني باسم المستخدم وكلمة السر.',
+  checked: 'الجلسة دي اتقفلت. ادخل تاني باسم المستخدم وكلمة السر لو لسه محتاج.',
+};
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -81,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let poll: number | undefined;
     const sessionId = mySessionId();
 
-    async function kick() {
+    async function kick(reason: keyof typeof KICKED_MESSAGES) {
       if (!alive) return;
       alive = false;
       try {
@@ -89,17 +93,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         /* the local session is gone either way */
       }
-      setKicked(KICKED_MESSAGE);
+      setKicked(KICKED_MESSAGES[reason]);
     }
 
     startSession(sessionId)
       .then(() => {
         if (!alive) return;
-        stopWatch = watchSession(user.id, sessionId, () => void kick());
+        stopWatch = watchSession(user.id, sessionId, (reason) => void kick(reason));
         poll = window.setInterval(() => {
           sessionAlive(sessionId)
             .then((ok) => {
-              if (!ok) void kick();
+              if (!ok) void kick('checked');
             })
             .catch(() => {
               /* a failed check is not proof the session ended */

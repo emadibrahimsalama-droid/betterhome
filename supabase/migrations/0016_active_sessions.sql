@@ -175,3 +175,7 @@ grant select, insert, update, delete on public.active_sessions to authenticated;
 grant select, insert, update on public.signin_events to authenticated;
 grant select, insert, update, delete on public.app_settings to authenticated;
 grant all on public.active_sessions, public.signin_events, public.app_settings to service_role;
+
+-- where the Telegram bridge keeps its own "already sent" marker, separate from
+-- the in-app list's seen_at so opening the bell does not hide a notification
+alter table public.signin_events add column if not exists notified_at timestamptz;

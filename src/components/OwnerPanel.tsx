@@ -9,6 +9,7 @@ import { fmt, grandTotal, money } from '../lib/calc';
 import {
   createMember,
   deleteMember,
+  forceSignOut,
   setMemberDisabled,
   setMemberJob,
   setMemberPassword,
@@ -177,10 +178,28 @@ export function OwnerPanel({
                       onClick={() => {
                         const next = window.prompt('كلمة السر الجديدة للعضو (' + (member.username || member.email) + ')');
                         if (!next) return;
-                        void run(member.user_id, () => setMemberPassword(member.user_id, next), 'تم تغيير كلمة السر.');
+                        void run(
+                          member.user_id,
+                          async () => {
+                            await setMemberPassword(member.user_id, next);
+                            // the old device must not keep working on the old password
+                            await forceSignOut(member.user_id);
+                          },
+                          'تم تغيير كلمة السر، وجلسته اللي كانت مفتوحة اتقفلت.',
+                        );
                       }}
                     >
                       كلمة سر جديدة
+                    </button>
+                    <button
+                      type="button"
+                      className="hz-projects-btn"
+                      disabled={busy === member.user_id}
+                      onClick={() => {
+                        void run(member.user_id, () => forceSignOut(member.user_id), 'اتقفلت جلسته على الجهاز اللي كانت مفتوحة.');
+                      }}
+                    >
+                      اطرد جلسته
                     </button>
                     <button
                       type="button"

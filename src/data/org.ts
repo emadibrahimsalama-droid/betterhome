@@ -86,6 +86,14 @@ export async function setMemberDisabled(userId: string, disabled: boolean) {
   return data;
 }
 
+// End a member's open session. One session per account means their row is the
+// session, so removing it signs that device out.
+export async function forceSignOut(userId: string) {
+  const { data, error } = await client().rpc('admin_force_signout', { p_user_id: userId });
+  if (error) throw new Error(error.message || 'تعذر قفل الجلسة');
+  return data as { signed_out: boolean };
+}
+
 export async function deleteMember(userId: string, keepProjects: boolean) {
   const { data, error } = await client().rpc('admin_delete_member', { p_user_id: userId, p_keep_projects: keepProjects });
   if (error) throw new Error(error.message || 'تعذر حذف الحساب');

@@ -64,17 +64,26 @@ export async function endSession(sessionId: string): Promise<void> {
   await supabase.rpc('end_session', { p_session_id: sessionId });
 }
 
+// Why this copy of the app is closing itself: another device signed in, or the
+// owner ended the session from the owner page.
+export type SessionEnd = 'replaced' | 'ended';
+
 // Live watch: the moment another device claims the account, this fires.
-export function watchSession(userId: string, sessionId: string, onReplaced: () => void): () => void {
+export function watchSession(userId: string, sessionId: string, onEnd: (reason: SessionEnd) => void): () => void {
   if (!supabase || !isConfigured) return () => {};
   const channel = supabase
     .channel(`session-${userId}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'active_sessions', filter: `user_id=eq.${userId}` },
-      (payload: { new?: { session_id?: string } }) => {
+      (payload: any) => {
+        // the owner ended the session: the row disappears under this device
+        if (payload?.eventType === 'DELETE') {
+          onEnd('ended');
+          return;
+        }
         const next = payload?.new?.session_id;
-        if (next && next !== sessionId) onReplaced();
+        if (next && next !== sessionId) onEnd('replaced');
       },
     )
     .subscribe();
