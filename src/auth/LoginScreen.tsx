@@ -9,7 +9,7 @@ import '../styles/login.css';
 type Mode = 'signin' | 'signup' | 'reset';
 
 export function LoginScreen() {
-  const { signIn, signUp, resetPassword, configured } = useAuth();
+  const { signIn, signUp, resetPassword, configured, kicked, clearKicked } = useAuth();
   const [mode, setMode] = useState<Mode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,6 +37,7 @@ export function LoginScreen() {
       return;
     }
     setBusy(true);
+    clearKicked();
     try {
       if (mode === 'signin') {
         await signIn(email, password);
@@ -129,7 +130,7 @@ export function LoginScreen() {
           {busy ? '...' : mode === 'signin' ? 'دخول' : mode === 'signup' ? 'إنشاء حساب' : 'ابعت لينك التغيير'}
         </button>
 
-        <div className="err">{error}</div>
+        <div className="err">{kicked ? kicked : error}</div>
         {note && <div className="note">{note}</div>}
 
         <span className="lnk" onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setError(''); setNote(''); }}>

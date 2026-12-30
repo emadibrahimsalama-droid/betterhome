@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { supabase, isConfigured } from '../data/supabase';
+import { endSession, mySessionId, sessionAlive, startSession, watchSession } from '../data/sessions';
 
 export interface AuthUser {
   id: string;
@@ -18,7 +19,12 @@ interface AuthContextValue {
   updatePassword: (password: string) => Promise<void>;
   recovery: boolean;
   clearRecovery: () => void;
+  // set when another device claimed the account and this session was closed
+  kicked: string | null;
+  clearKicked: () => void;
 }
+
+const KICKED_MESSAGE = 'الحساب ده دخل من جهاز تاني، فالجلسة اللي هنا اتقفلت. لو انت اللي بتستخدمه، ادخل تاني من هنا.';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -37,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [recovery, setRecovery] = useState(false);
+  const [kicked, setKicked] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase) {
@@ -65,6 +72,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // One active session per account: claim it on sign-in, watch it while the app
+  // is open, and close this copy the moment another device takes the account.
+  useEffect(() => {
+    if (!supabase || !user) return;
+    let alive = true;
+    let stopWatch: (() => void) | undefined;
+    let poll: number | undefined;
+    const sessionId = mySessionId();
+
+    async function kick() {
+      if (!alive) return;
+      alive = false;
+      try {
+        await supabase!.auth.signOut({ scope: 'local' });
+      } catch {
+        /* the local session is gone either way */
+      }
+      setKicked(KICKED_MESSAGE);
+    }
+
+    startSession(sessionId)
+      .then(() => {
+        if (!alive) return;
+        stopWatch = watchSession(user.id, sessionId, () => void kick());
+        poll = window.setInterval(() => {
+          sessionAlive(sessionId)
+            .then((ok) => {
+              if (!ok) void kick();
+            })
+            .catch(() => {
+              /* a failed check is not proof the session ended */
+            });
+        }, 15000);
+      })
+      .catch(() => {
+        /* the app still works; the row is claimed on the next sign-in */
+      });
+
+    return () => {
+      alive = false;
+      stopWatch?.();
+      if (poll) window.clearInterval(poll);
+    };
+  }, [user]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -73,6 +125,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       error,
       recovery,
       clearRecovery: () => setRecovery(false),
+      kicked,
+      clearKicked: () => setKicked(null),
       async signIn(email, password) {
         setError(null);
         if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
@@ -98,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       async signOut() {
         if (!supabase) return;
+        await endSession(mySessionId());
         await supabase.auth.signOut();
       },
       async updatePassword(password) {
@@ -122,7 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       },
     }),
-    [user, loading, error, recovery],
+    [user, loading, error, recovery, kicked],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
