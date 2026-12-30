@@ -29,7 +29,9 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_APP_EDITION: ${{ vars.VITE_APP_EDITION || 'personal' }}
-        run: npx vite build --mode betterhome --base=/betterhome/
+        # the site path and the edition come from the repository's own variables,
+        # so the two deployments share this file without borrowing each other's base
+        run: npx vite build --mode ${{ vars.BUILD_MODE || 'production' }} --base=${{ vars.BASE_PATH || '/' }}
       - run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3
         with:
