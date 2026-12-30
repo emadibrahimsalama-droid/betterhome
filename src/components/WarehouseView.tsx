@@ -1,0 +1,656 @@
+// The company store. Everything on this screen is built from the movement
+// ledger: an item's balance is never typed by anyone, and the only correction
+// the app offers is the owner's void, which keeps the original row visible.
+
+import { useEffect, useMemo, useState } from 'react';
+import { FileButton, FileCard } from '../ui/FileKit';
+import {
+  addItem,
+  addMovement,
+  loadDailyReport,
+  loadWarehouse,
+  updateItem,
+  voidMovement,
+  type DailyReport,
+  type WarehouseItem,
+  type WarehouseMovement,
+  type WarehouseState,
+} from '../data/warehouse';
+
+const UNITS = ['طن', 'كيلو', 'قطعة', 'متر', 'م²', 'م³', 'شيكارة', 'لتر'];
+
+function qtyText(value: number): string {
+  const n = Number(value) || 0;
+  const rounded = Math.round(n * 1000) / 1000;
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: 3 });
+}
+
+function dayText(value: string): string {
+  if (!value) return '—';
+  const date = new Date(value.length <= 10 ? `${value}T00:00:00` : value);
+  try {
+    return date.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch {
+    return value.slice(0, 10);
+  }
+}
+
+function timeText(value: string): string {
+  if (!value) return '';
+  const date = new Date(value);
+  try {
+    return date.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return value.slice(11, 16);
+  }
+}
+
+const KIND_LABEL: Record<string, string> = { in: 'وارد', out: 'منصرف', void: 'إلغاء' };
+
+export function WarehouseView({ onClose }: { onClose: () => void }) {
+  const [state, setState] = useState<WarehouseState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [tab, setTab] = useState<'items' | 'log' | 'report'>('items');
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState<{ item: WarehouseItem; kind: 'in' | 'out' } | null>(null);
+  const [voidFor, setVoidFor] = useState<string>('');
+  const [voidReason, setVoidReason] = useState('');
+  const [editItem, setEditItem] = useState<string>('');
+  const [report, setReport] = useState<DailyReport | null>(null);
+  const [reportDate, setReportDate] = useState('');
+  const [reportMsg, setReportMsg] = useState('');
+  const [reportBusy, setReportBusy] = useState('');
+
+  async function refresh() {
+    try {
+      const next = await loadWarehouse();
+      setState(next);
+      setError('');
+    } catch (problem: any) {
+      setError(String(problem?.message || problem));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const items = state?.items || [];
+  const movements = state?.movements || [];
+  const today = state?.today || '';
+  const canWrite = Boolean(state?.can_write);
+  const engineers = useMemo(() => {
+    const set = new Set<string>();
+    movements.forEach((row) => row.engineer && set.add(row.engineer));
+    return Array.from(set).slice(0, 12);
+  }, [movements]);
+  const places = useMemo(() => {
+    const set = new Set<string>();
+    movements.forEach((row) => row.place && set.add(row.place));
+    return Array.from(set).slice(0, 12);
+  }, [movements]);
+  const todayMoves = movements.filter((row) => row.occurred_on === today && row.kind !== 'void');
+  const lowItems = items.filter((item) => !item.archived_at && item.min_qty !== null && item.remaining < Number(item.min_qty));
+
+  async function run(name: string, work: () => Promise<void>, done: string) {
+    setBusy(name);
+    setNote('');
+    try {
+      await work();
+      await refresh();
+      setNote(done);
+    } catch (problem: any) {
+      setNote(String(problem?.message || problem));
+    }
+    setBusy('');
+  }
+
+  async function submitMovement(values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string }) {
+    if (!form) return;
+    const qty = Number(String(values.qty).replace(',', '.'));
+    if (!Number.isFinite(qty) || qty <= 0) { setNote('اكتب كمية أكبر من صفر'); return; }
+    await run(
+      'move',
+      async () => {
+        const result = await addMovement({
+          itemId: form.item.id,
+          kind: form.kind,
+          qty,
+          engineer: values.engineer,
+          place: values.place,
+          supplier: values.supplier,
+          note: values.note,
+          on: values.on || today,
+        });
+        setForm(null);
+        setNote(`${form.kind === 'in' ? 'اتسجل وارد' : 'اتسجل منصرف'} ${qtyText(qty)} ${form.item.unit} — الرصيد المتبقي ${qtyText(result.remaining)} ${form.item.unit}`);
+      },
+      '',
+    );
+  }
+
+  if (loading) {
+    return (
+      <FileCard lang="ar" dir="rtl">
+        <div className="hz-owner">
+          <div className="hz-owner-head">
+            <span className="hz-owner-title">المخازن</span>
+            <FileButton variant="ghost" onClick={onClose}>رجوع للحصر</FileButton>
+          </div>
+          <p className="hz-hint">بيحمّل المخزن...</p>
+        </div>
+      </FileCard>
+    );
+  }
+
+  return (
+    <FileCard lang="ar" dir="rtl">
+      <div className="hz-owner">
+        <div className="hz-owner-head">
+          <div>
+            <span className="hz-owner-title">المخازن</span>
+            <span className="hz-owner-org">{state ? state.org : ''}</span>
+          </div>
+          <FileButton variant="ghost" onClick={onClose}>رجوع للحصر</FileButton>
+        </div>
+
+        {error && <p className="hz-error" role="alert">{error}</p>}
+
+        <div className="hz-wh-summary">
+          <div className="hz-wh-stat"><span>أصناف</span><b>{items.filter((item) => !item.archived_at).length}</b></div>
+          <div className="hz-wh-stat"><span>حركات النهارده</span><b>{todayMoves.length}</b></div>
+          <div className={lowItems.length ? 'hz-wh-stat is-low' : 'hz-wh-stat'}><span>تحت الحد</span><b>{lowItems.length}</b></div>
+        </div>
+
+        <div className="hz-tabs" role="tablist" aria-label="المخازن">
+          {([['items', 'الأصناف'], ['log', 'الحركات'], ['report', 'التقرير']] as const).map(([id, label]) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={tab === id ? 'hz-tab is-on' : 'hz-tab'}
+              onClick={() => setTab(id)}
+              key={id}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {note && <p className="hz-copymsg" role="status">{note}</p>}
+
+        {tab === 'items' && (
+          <>
+            {canWrite && (
+              <div className="hz-actions">
+                <FileButton variant={showAdd ? 'ghost' : 'secondary'} onClick={() => setShowAdd((open) => !open)}>
+                  {showAdd ? 'إقفال' : '+ صنف جديد'}
+                </FileButton>
+              </div>
+            )}
+            {showAdd && canWrite && (
+              <AddItemForm
+                busy={busy === 'item'}
+                onCancel={() => setShowAdd(false)}
+                onSubmit={(input) =>
+                  run('item', async () => {
+                    const result = await addItem(input);
+                    setShowAdd(false);
+                    setNote(result.existing ? 'الصنف موجود بالفعل، فتحته في القائمة.' : 'اتضاف الصنف للمخزن.');
+                  }, '')
+                }
+              />
+            )}
+
+            {items.length === 0 && (
+              <p className="hz-hint">المخزن فاضي. ابدأ بإضافة صنف: اكتب اسمه ووحدته (طن للحديد، قطعة، كيلو...)، وبعد كده سجّل الوارد والمنصرف.</p>
+            )}
+
+            <div className="hz-owner-table">
+              {items.map((item) => (
+                <div className={item.archived_at ? 'hz-wh-item is-archived' : 'hz-wh-item'} key={item.id}>
+                  <div className="hz-wh-item-head">
+                    <div className="hz-owner-main">
+                      <span className="hz-owner-name">{item.name}</span>
+                      <span className="hz-owner-meta">
+                        الوحدة {item.unit}
+                        {item.category ? ` · ${item.category}` : ''}
+                        {item.archived_at ? ' · مؤرشف' : ''}
+                        {item.min_qty !== null ? ` · الحد ${qtyText(Number(item.min_qty))}` : ''}
+                      </span>
+                    </div>
+                    <div className="hz-wh-balance">
+                      <b>{qtyText(item.remaining)}</b>
+                      <span>{item.unit} متبقي</span>
+                    </div>
+                  </div>
+                  <div className="hz-wh-figures">
+                    <span>وارد <b>{qtyText(item.delivered)}</b></span>
+                    <span>منصرف <b>{qtyText(item.issued)}</b></span>
+                    {item.returned > 0 && <span>مرتجع بإلغاء <b>{qtyText(item.returned)}</b></span>}
+                    {item.cancelled > 0 && <span>وارد ملغي <b>{qtyText(item.cancelled)}</b></span>}
+                    <span>{item.movements} حركة</span>
+                  </div>
+                  {canWrite && !item.archived_at && (
+                    <div className="hz-owner-actions">
+                      <FileButton variant="primary" onClick={() => { setForm({ item, kind: 'in' }); setNote(''); }}>وارد</FileButton>
+                      <FileButton variant="secondary" onClick={() => { setForm({ item, kind: 'out' }); setNote(''); }}>منصرف</FileButton>
+                      {state?.is_owner && (
+                        <FileButton variant="ghost" onClick={() => setEditItem(editItem === item.id ? '' : item.id)}>
+                          {editItem === item.id ? 'إقفال' : 'تعديل الصنف'}
+                        </FileButton>
+                      )}
+                    </div>
+                  )}
+                  {form && form.item.id === item.id && (
+                    <MovementForm
+                      kind={form.kind}
+                      item={form.item}
+                      engineers={engineers}
+                      places={places}
+                      today={today}
+                      busy={busy === 'move'}
+                      onCancel={() => setForm(null)}
+                      onSubmit={submitMovement}
+                    />
+                  )}
+                  {editItem === item.id && state?.is_owner && (
+                    <EditItemForm
+                      item={item}
+                      busy={busy === 'edit'}
+                      onCancel={() => setEditItem('')}
+                      onSubmit={(patch) =>
+                        run('edit', async () => {
+                          await updateItem(item.id, patch);
+                          setEditItem('');
+                          setNote('اتحفظ تعديل الصنف.');
+                        }, '')
+                      }
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {tab === 'log' && (
+          <div className="hz-wh-log">
+            {movements.length === 0 && <p className="hz-hint">مفيش حركات مسجلة لسه.</p>}
+            {movements.map((row) => (
+              <div className={row.kind === 'void' ? 'hz-wh-move is-void' : row.kind === 'in' ? 'hz-wh-move is-in' : 'hz-wh-move is-out'} key={row.id}>
+                <div className="hz-wh-move-head">
+                  <span className={row.kind === 'in' ? 'hz-wh-badge is-in' : row.kind === 'out' ? 'hz-wh-badge is-out' : 'hz-wh-badge is-void'}>
+                    {KIND_LABEL[row.kind]}
+                  </span>
+                  <span className="hz-wh-move-qty">{qtyText(row.qty)} {row.unit}</span>
+                  <span className="hz-wh-move-item">{row.item}</span>
+                </div>
+                <div className="hz-wh-move-meta">
+                  <span>{dayText(row.occurred_on)} · {timeText(row.created_at)}</span>
+                  {row.engineer && <span>استلم: {row.engineer}</span>}
+                  {row.place && <span>مكان الصرف: {row.place}</span>}
+                  {row.supplier && <span>المورد: {row.supplier}</span>}
+                  <span>سجّلها: {row.created_by_email || '—'}</span>
+                </div>
+                {row.note && <p className="hz-wh-move-note">{row.note}</p>}
+                {row.kind === 'void' && <p className="hz-wh-move-void">ملغية: {row.void_reason}</p>}
+                {row.voided && row.kind !== 'void' && <p className="hz-wh-move-void">الحركة دي ملغية بإذن المالك.</p>}
+                {state?.is_owner && row.kind !== 'void' && !row.voided && (
+                  <div className="hz-owner-actions">
+                    <FileButton variant="ghost" onClick={() => { setVoidFor(voidFor === row.id ? '' : row.id); setVoidReason(''); }}>
+                      {voidFor === row.id ? 'إقفال' : 'إلغاء الحركة'}
+                    </FileButton>
+                  </div>
+                )}
+                {voidFor === row.id && (
+                  <div className="hz-wh-void">
+                    <input
+                      className="hz-input"
+                      placeholder="سبب الإلغاء"
+                      value={voidReason}
+                      onChange={(event) => setVoidReason(event.target.value)}
+                    />
+                    <FileButton
+                      variant="primary"
+                      disabled={busy === 'void'}
+                      onClick={() =>
+                        run('void', async () => {
+                          await voidMovement(row.id, voidReason);
+                          setVoidFor('');
+                          setNote('اتلغت الحركة، والأصل باقي في السجل.');
+                        }, '')
+                      }
+                    >
+                      {busy === 'void' ? 'بيلغي...' : 'تأكيد الإلغاء'}
+                    </FileButton>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'report' && (
+          <div className="hz-wh-report">
+            <div className="hz-fields">
+              <label className="hz-field">
+                <span className="hz-label">يوم التقرير</span>
+                <input
+                  className="hz-input"
+                  dir="ltr"
+                  type="date"
+                  value={reportDate || today}
+                  onChange={(event) => setReportDate(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="hz-actions">
+              <FileButton
+                variant="primary"
+                onClick={async () => {
+                  setReportMsg('');
+                  try {
+                    setReport(await loadDailyReport(reportDate || today));
+                  } catch (problem: any) {
+                    setReportMsg(String(problem?.message || problem));
+                  }
+                }}
+              >
+                اعرض التقرير
+              </FileButton>
+            </div>
+            {reportMsg && <p className="hz-error" role="alert">{reportMsg}</p>}
+            {report && (
+              <>
+                <div className="hz-wh-report-head">
+                  <b>تقرير المخازن — {dayText(report.date)}</b>
+                  <span>{report.org}</span>
+                </div>
+                <div className="hz-wh-figures">
+                  <span>حركات <b>{report.totals.movements}</b></span>
+                  <span>وارد <b>{report.totals.in}</b></span>
+                  <span>منصرف <b>{report.totals.out}</b></span>
+                  {report.totals.void > 0 && <span>إلغاء <b>{report.totals.void}</b></span>}
+                  <span>أصناف <b>{report.totals.items}</b></span>
+                </div>
+                <div className="hz-owner-table">
+                  {report.items.map((item) => (
+                    <div className="hz-wh-report-row" key={`${item.name}-${item.unit}`}>
+                      <div className="hz-owner-main">
+                        <span className="hz-owner-name">{item.name}</span>
+                        <span className="hz-owner-meta">{item.unit}</span>
+                      </div>
+                      <div className="hz-wh-report-cells">
+                        <span>أول اليوم <b>{qtyText(item.opening)}</b></span>
+                        <span>وارد <b>{qtyText(item.in)}</b></span>
+                        <span>منصرف <b>{qtyText(item.out)}</b></span>
+                        {item.returned > 0 && <span>مرتجع بإلغاء <b>{qtyText(item.returned)}</b></span>}
+                        {item.cancelled > 0 && <span>وارد ملغي <b>{qtyText(item.cancelled)}</b></span>}
+                        <span>آخر اليوم <b>{qtyText(item.closing)}</b></span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hz-actions">
+                  <FileButton
+                    variant="secondary"
+                    disabled={reportBusy === 'pdf'}
+                    onClick={async () => {
+                      setReportBusy('pdf');
+                      setReportMsg('');
+                      try {
+                        const { buildWarehousePdf, saveBlob } = await import('../lib/warehouseReport');
+                        const blob = await buildWarehousePdf(report);
+                        const ok = await saveBlob(blob, `مخازن-${report.date}.pdf`);
+                        setReportMsg(ok ? 'ملف الـ PDF جاهز في التنزيلات.' : 'المتصفح منع التحميل من هنا.');
+                      } catch (problem: any) {
+                        setReportMsg(String(problem?.message || problem));
+                      }
+                      setReportBusy('');
+                    }}
+                  >
+                    {reportBusy === 'pdf' ? 'بيجهز...' : 'تحميل PDF'}
+                  </FileButton>
+                  <FileButton
+                    variant="secondary"
+                    disabled={reportBusy === 'xlsx'}
+                    onClick={async () => {
+                      setReportBusy('xlsx');
+                      setReportMsg('');
+                      try {
+                        const { buildWarehouseXlsx, saveBlob } = await import('../lib/warehouseReport');
+                        const blob = await buildWarehouseXlsx(report);
+                        const ok = await saveBlob(blob, `مخازن-${report.date}.xlsx`);
+                        setReportMsg(ok ? 'ملف الإكسل جاهز في التنزيلات.' : 'المتصفح منع التحميل من هنا.');
+                      } catch (problem: any) {
+                        setReportMsg(String(problem?.message || problem));
+                      }
+                      setReportBusy('');
+                    }}
+                  >
+                    {reportBusy === 'xlsx' ? 'بيجهز...' : 'تحميل Excel'}
+                  </FileButton>
+                </div>
+                {reportMsg && <p className="hz-copymsg" role="status">{reportMsg}</p>}
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="hz-block">
+          <span className="hz-label">مين بيسجل الحركات</span>
+          <p className="hz-hint">
+            {state?.is_owner
+              ? 'إنت المالك: بتسجل الوارد والمنصرف، وبتضيف الأصناف، وبس إنت اللي بتلغي حركة. مسؤول المخزن بيسجل الحركات، والمهندس بيشوف الأرصدة والحركات بس.'
+              : canWrite
+                ? 'إنت مسجل كمسؤول مخزن: بتسجل الوارد والمنصرف وبتضيف الأصناف. أي حركة بتتسجل باسمك ووقتها، ومفيش حد يقدر يعدّلها أو يمسحها — التصحيح بإلغاء من المالك بس.'
+                : 'إنت مسجل كمهندس: بتشوف الأرصدة والحركات بس، والتسجيل من مسؤول المخزن أو المالك. لو محتاج تسجل صرف، كلم المالك يغيّر وظيفتك لمسؤول مخزن.'}
+          </p>
+        </div>
+      </div>
+    </FileCard>
+  );
+}
+
+function AddItemForm({
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  busy: boolean;
+  onSubmit: (input: { name: string; unit: string; category?: string; minQty?: number | null }) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [unit, setUnit] = useState('طن');
+  const [category, setCategory] = useState('');
+  const [minQty, setMinQty] = useState('');
+  return (
+    <div className="hz-block">
+      <span className="hz-label">صنف جديد</span>
+      <div className="hz-fields">
+        <label className="hz-field hz-field-wide">
+          <span className="hz-label">اسم الصنف</span>
+          <input className="hz-input" value={name} placeholder="حديد تسليح 12 مم" onChange={(event) => setName(event.target.value)} />
+        </label>
+      </div>
+      <div className="hz-chips" role="group" aria-label="الوحدة">
+        {UNITS.map((option) => (
+          <button
+            type="button"
+            className={unit === option ? 'hz-chip is-on' : 'hz-chip'}
+            aria-pressed={unit === option}
+            onClick={() => setUnit(option)}
+            key={option}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+      <div className="hz-fields">
+        <label className="hz-field">
+          <span className="hz-label">وحدة تانية</span>
+          <input className="hz-input" value={UNITS.includes(unit) ? '' : unit} placeholder="مثال: لفة" onChange={(event) => setUnit(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">حد التنبيه (اختياري)</span>
+          <input className="hz-input" inputMode="decimal" dir="ltr" value={minQty} onChange={(event) => setMinQty(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">التصنيف (اختياري)</span>
+          <input className="hz-input" value={category} placeholder="حديد / أسمنت" onChange={(event) => setCategory(event.target.value)} />
+        </label>
+      </div>
+      <div className="hz-result-actions">
+        <FileButton
+          variant="primary"
+          disabled={busy}
+          onClick={() => onSubmit({ name, unit, category, minQty: minQty ? Number(minQty) : null })}
+        >
+          {busy ? 'بيتحفظ...' : 'أضف الصنف'}
+        </FileButton>
+        <FileButton variant="ghost" onClick={onCancel}>إلغاء</FileButton>
+      </div>
+    </div>
+  );
+}
+
+function MovementForm({
+  kind,
+  item,
+  engineers,
+  places,
+  today,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  kind: 'in' | 'out';
+  item: WarehouseItem;
+  engineers: string[];
+  places: string[];
+  today: string;
+  busy: boolean;
+  onSubmit: (values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string }) => void;
+  onCancel: () => void;
+}) {
+  const [qty, setQty] = useState('');
+  const [engineer, setEngineer] = useState('');
+  const [place, setPlace] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [note, setNote] = useState('');
+  const [on, setOn] = useState(today);
+  return (
+    <div className="hz-wh-form">
+      <span className="hz-label">{kind === 'in' ? `وارد ${item.name}` : `منصرف ${item.name}`}</span>
+      <div className="hz-fields">
+        <label className="hz-field">
+          <span className="hz-label">الكمية ({item.unit})</span>
+          <input className="hz-input" inputMode="decimal" dir="ltr" value={qty} placeholder="0.000" onChange={(event) => setQty(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">التاريخ</span>
+          <input className="hz-input" dir="ltr" type="date" value={on} onChange={(event) => setOn(event.target.value)} />
+        </label>
+      </div>
+      {kind === 'out' && (
+        <div className="hz-fields">
+          <label className="hz-field">
+            <span className="hz-label">المهندس اللي استلم</span>
+            <input className="hz-input" list="hz-wh-engineers" value={engineer} onChange={(event) => setEngineer(event.target.value)} />
+            <datalist id="hz-wh-engineers">{engineers.map((name) => <option value={name} key={name} />)}</datalist>
+          </label>
+          <label className="hz-field">
+            <span className="hz-label">مكان الصرف</span>
+            <input className="hz-input" list="hz-wh-places" value={place} onChange={(event) => setPlace(event.target.value)} />
+            <datalist id="hz-wh-places">{places.map((name) => <option value={name} key={name} />)}</datalist>
+          </label>
+        </div>
+      )}
+      {kind === 'in' && (
+        <div className="hz-fields">
+          <label className="hz-field">
+            <span className="hz-label">المورد (اختياري)</span>
+            <input className="hz-input" value={supplier} onChange={(event) => setSupplier(event.target.value)} />
+          </label>
+          <label className="hz-field">
+            <span className="hz-label">مكان التوريد (اختياري)</span>
+            <input className="hz-input" list="hz-wh-places" value={place} onChange={(event) => setPlace(event.target.value)} />
+          </label>
+        </div>
+      )}
+      <label className="hz-field hz-field-wide">
+        <span className="hz-label">ملاحظات (اختياري)</span>
+        <input className="hz-input" value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="hz-result-actions">
+        <FileButton
+          variant="primary"
+          disabled={busy}
+          onClick={() => onSubmit({ qty, engineer, place, supplier, note, on })}
+        >
+          {busy ? 'بيتحفظ...' : 'سجّل الحركة'}
+        </FileButton>
+        <FileButton variant="ghost" onClick={onCancel}>إلغاء</FileButton>
+      </div>
+      <p className="hz-hint">
+        الحركة بتتسجل باسمك ووقتها، ومفيش حد يقدر يعدّلها أو يمسحها بعد كده. الرصيد بيتحسب من كل الحركات.
+      </p>
+    </div>
+  );
+}
+
+function EditItemForm({
+  item,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  item: WarehouseItem;
+  busy: boolean;
+  onSubmit: (patch: { name: string; unit: string; minQty: number | null; archived: boolean }) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(item.name);
+  const [unit, setUnit] = useState(item.unit);
+  const [minQty, setMinQty] = useState(item.min_qty === null ? '' : String(item.min_qty));
+  return (
+    <div className="hz-wh-form">
+      <span className="hz-label">تعديل الصنف</span>
+      <div className="hz-fields">
+        <label className="hz-field">
+          <span className="hz-label">الاسم</span>
+          <input className="hz-input" value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">الوحدة</span>
+          <input className="hz-input" value={unit} onChange={(event) => setUnit(event.target.value)} />
+        </label>
+        <label className="hz-field">
+          <span className="hz-label">حد التنبيه</span>
+          <input className="hz-input" dir="ltr" inputMode="decimal" value={minQty} onChange={(event) => setMinQty(event.target.value)} />
+        </label>
+      </div>
+      <div className="hz-result-actions">
+        <FileButton variant="primary" disabled={busy} onClick={() => onSubmit({ name, unit, minQty: minQty ? Number(minQty) : null, archived: Boolean(item.archived_at) })}>
+          {busy ? 'بيتحفظ...' : 'احفظ'}
+        </FileButton>
+        <FileButton
+          variant="ghost"
+          disabled={busy}
+          onClick={() => onSubmit({ name, unit, minQty: minQty ? Number(minQty) : null, archived: !item.archived_at })}
+        >
+          {item.archived_at ? 'رجّعه للمخزن' : 'أرشفة الصنف'}
+        </FileButton>
+        <FileButton variant="ghost" onClick={onCancel}>إلغاء</FileButton>
+      </div>
+      <p className="hz-hint">تعديل الصنف بيغيّر اسمه أو وحدته بس، ومش بيلمس أي حركة قديمة.</p>
+    </div>
+  );
+}

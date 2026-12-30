@@ -10,10 +10,14 @@ import {
   createMember,
   deleteMember,
   setMemberDisabled,
+  setMemberJob,
   setMemberPassword,
+  type MemberJob,
   type OrgOverview,
   type OrgProject,
 } from '../data/org';
+
+const JOB_LABEL: Record<string, string> = { engineer: 'مهندس', storekeeper: 'مسؤول مخزن' };
 
 function day(value: string | null) {
   if (!value) return '—';
@@ -37,6 +41,7 @@ export function OwnerPanel({
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [job, setJob] = useState<MemberJob>('engineer');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -97,11 +102,32 @@ export function OwnerPanel({
               />
             </label>
           </div>
+          <div className="hz-block">
+            <span className="hz-label">وظيفته في الشركة</span>
+            <div className="hz-chips" role="group" aria-label="الوظيفة">
+              {(['engineer', 'storekeeper'] as MemberJob[]).map((option) => (
+                <button
+                  type="button"
+                  className={job === option ? 'hz-chip is-on' : 'hz-chip'}
+                  aria-pressed={job === option}
+                  onClick={() => setJob(option)}
+                  key={option}
+                >
+                  {JOB_LABEL[option]}
+                </button>
+              ))}
+            </div>
+            <span className="hz-hint">
+              {job === 'storekeeper'
+                ? 'مسؤول المخزن بيسجل الوارد والمنصرف ويضيف الأصناف.'
+                : 'المهندس بيشوف المخزن والأرصدة والحركات، ومش بيسجل حاجة.'}
+            </span>
+          </div>
           <FileButton
             variant="primary"
             disabled={busy === 'create'}
             onClick={() => {
-              void run('create', () => createMember(email.trim(), password), 'تم إنشاء الحساب، وادّيله الإيميل وكلمة السر.').then(() => {
+              void run('create', () => createMember(email.trim(), password, job), 'تم إنشاء الحساب، وادّيله الإيميل وكلمة السر.').then(() => {
                 setEmail('');
                 setPassword('');
               });
@@ -122,12 +148,23 @@ export function OwnerPanel({
                     {member.email}
                   </span>
                   <span className="hz-owner-meta">
-                    {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : 'عضو'} · {member.projects} مشروع ·
+                    {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : JOB_LABEL[member.job || 'engineer']} · {member.projects} مشروع ·
                     آخر دخول {day(member.last_sign_in_at)}
                   </span>
                 </div>
                 {member.role === 'owner' ? null : (
                   <div className="hz-owner-actions">
+                    <button
+                      type="button"
+                      className="hz-projects-btn"
+                      disabled={busy === member.user_id}
+                      onClick={() => {
+                        const next: MemberJob = member.job === 'storekeeper' ? 'engineer' : 'storekeeper';
+                        void run(member.user_id, () => setMemberJob(member.user_id, next), `اتغيرت وظيفته لـ${JOB_LABEL[next]}.`);
+                      }}
+                    >
+                      {member.job === 'storekeeper' ? 'خليه مهندس' : 'خليه مسؤول مخزن'}
+                    </button>
                     <button
                       type="button"
                       className="hz-projects-btn"

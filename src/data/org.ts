@@ -4,10 +4,13 @@
 
 import { supabase, isConfigured } from './supabase';
 
+export type MemberJob = 'engineer' | 'storekeeper';
+
 export interface OrgMember {
   user_id: string;
   email: string;
   role: 'owner' | 'member';
+  job: MemberJob | null;
   created_at: string;
   disabled_at: string | null;
   last_sign_in_at: string | null;
@@ -42,10 +45,16 @@ export async function fetchOrgOverview(): Promise<OrgOverview> {
   return data as OrgOverview;
 }
 
-export async function createMember(email: string, password: string) {
-  const { data, error } = await client().rpc('admin_create_member', { p_email: email, p_password: password });
+export async function createMember(email: string, password: string, job: MemberJob = 'engineer') {
+  const { data, error } = await client().rpc('admin_create_member', { p_email: email, p_password: password, p_job: job });
   if (error) throw new Error(error.message || 'تعذر إنشاء الحساب');
-  return data as { user_id: string; email: string };
+  return data as { user_id: string; email: string; job: MemberJob };
+}
+
+export async function setMemberJob(userId: string, job: MemberJob) {
+  const { data, error } = await client().rpc('admin_set_member_job', { p_user_id: userId, p_job: job });
+  if (error) throw new Error(error.message || 'تعذر تغيير الوظيفة');
+  return data;
 }
 
 export async function setMemberPassword(userId: string, password: string) {
