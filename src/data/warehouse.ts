@@ -250,6 +250,17 @@ export async function decideRequest(id: string, approve: boolean, note?: string)
   if (error) fail(error);
 }
 
+export async function deleteMovement(id: string): Promise<void> {
+  const { error } = await client().rpc('warehouse_delete_movement', { p_movement_id: id });
+  if (error) fail(error);
+}
+
+export async function deleteItem(id: string): Promise<{ movements: number }> {
+  const { data, error } = await client().rpc('warehouse_delete_item', { p_item_id: id });
+  if (error) fail(error);
+  return data as { movements: number };
+}
+
 export async function voidMovement(id: string, reason: string): Promise<void> {
   const { error } = await client().rpc('warehouse_void_movement', { p_movement_id: id, p_reason: reason });
   if (error) fail(error);

@@ -8,6 +8,8 @@ import {
   addItem,
   addMovement,
   decideRequest,
+  deleteItem,
+  deleteMovement,
   loadDailyReport,
   loadWarehouse,
   requestChange,
@@ -59,6 +61,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<{ item: WarehouseItem; kind: 'in' | 'out' } | null>(null);
   const [voidFor, setVoidFor] = useState<string>('');
+  const [deleteMoveFor, setDeleteMoveFor] = useState<string>('');
+  const [deleteItemFor, setDeleteItemFor] = useState<string>('');
   const [voidReason, setVoidReason] = useState('');
   const [editItem, setEditItem] = useState<string>('');
   const [askFor, setAskFor] = useState<string>('');
@@ -313,6 +317,28 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                       )}
                     </div>
                   )}
+                  {deleteItemFor === item.id && (
+                    <div className="hz-wh-void">
+                      <span className="hz-hint">
+                        هيتم حذف الصنف {item.name} وكل حركاته ({item.movements} حركة) نهائي من المخزن، ومش هينفع ترجعهم. الرصيد هيتصفّر معاه.
+                      </span>
+                      <FileButton
+                        variant="primary"
+                        disabled={busy === 'delitem'}
+                        onClick={() =>
+                          run('delitem', async () => {
+                            const result = await deleteItem(item.id);
+                            setDeleteItemFor('');
+                            setEditItem('');
+                            setNote(`اتحذف الصنف و${result.movements} حركة معاه.`);
+                          }, '')
+                        }
+                      >
+                        {busy === 'delitem' ? 'بيحذف...' : 'احذف الصنف نهائي'}
+                      </FileButton>
+                      <FileButton variant="ghost" onClick={() => setDeleteItemFor('')}>رجوع</FileButton>
+                    </div>
+                  )}
                   {form && form.item.id === item.id && (
                     <MovementForm
                       kind={form.kind}
@@ -329,6 +355,7 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                     <EditItemForm
                       item={item}
                       busy={busy === 'edit'}
+                      onDelete={() => setDeleteItemFor(item.id)}
                       onCancel={() => setEditItem('')}
                       onSubmit={(patch) =>
                         run('edit', async () => {
@@ -370,8 +397,11 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                 {row.pending_request && <p className="hz-wh-move-void">فيه طلب تصحيح معلق على الحركة دي.</p>}
                 {state?.is_owner && row.kind !== 'void' && !row.voided && (
                   <div className="hz-owner-actions">
-                    <FileButton variant="ghost" onClick={() => { setVoidFor(voidFor === row.id ? '' : row.id); setVoidReason(''); }}>
+                    <FileButton variant="ghost" onClick={() => { setVoidFor(voidFor === row.id ? '' : row.id); setVoidReason(''); setDeleteMoveFor(''); }}>
                       {voidFor === row.id ? 'إقفال' : 'إلغاء الحركة'}
+                    </FileButton>
+                    <FileButton variant="ghost" onClick={() => { setDeleteMoveFor(deleteMoveFor === row.id ? '' : row.id); setVoidFor(''); }}>
+                      {deleteMoveFor === row.id ? 'إقفال' : 'حذف الحركة'}
                     </FileButton>
                   </div>
                 )}
@@ -434,6 +464,25 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                       </FileButton>
                       <FileButton variant="ghost" onClick={() => setAskFor('')}>إلغاء</FileButton>
                     </div>
+                  </div>
+                )}
+                {deleteMoveFor === row.id && (
+                  <div className="hz-wh-void">
+                    <span className="hz-hint">هتتحذف الحركة نهائي من السجل، ومش هينفع ترجعها. لو عايز تسيب أثر، استخدم إلغاء الحركة بدلها.</span>
+                    <FileButton
+                      variant="primary"
+                      disabled={busy === 'delmove'}
+                      onClick={() =>
+                        run('delmove', async () => {
+                          await deleteMovement(row.id);
+                          setDeleteMoveFor('');
+                          setNote('اتحذفت الحركة نهائي من المخزن.');
+                        }, '')
+                      }
+                    >
+                      {busy === 'delmove' ? 'بيحذف...' : 'احذف نهائي'}
+                    </FileButton>
+                    <FileButton variant="ghost" onClick={() => setDeleteMoveFor('')}>رجوع</FileButton>
                   </div>
                 )}
                 {voidFor === row.id && (
@@ -575,10 +624,10 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
           <span className="hz-label">مين بيسجل الحركات</span>
           <p className="hz-hint">
             {state?.is_owner
-              ? 'إنت المالك: بتسجل الوارد والمنصرف، وبتضيف الأصناف، وبس إنت اللي بتلغي حركة. مسؤول المخزن بيسجل الحركات، والمهندس بيشوف الأرصدة والحركات بس.'
+              ? 'إنت المالك: بتسجل الوارد والمنصرف، وبتضيف الأصناف، وبس إنت اللي بتلغي حركة أو توافق على تصحيح. مسؤول المخزن بيسجل الحركات، والمهندس مش بيشوف المخزن خالص.'
               : canWrite
                 ? 'إنت مسجل كمسؤول مخزن: بتسجل الوارد والمنصرف وبتضيف الأصناف. أي حركة بتتسجل باسمك ووقتها، ومفيش حد يقدر يعدّلها أو يمسحها — التصحيح بإلغاء من المالك بس.'
-                : 'إنت مسجل كمهندس: بتشوف الأرصدة والحركات بس، والتسجيل من مسؤول المخزن أو المالك. لو محتاج تسجل صرف، كلم المالك يغيّر وظيفتك لمسؤول مخزن.'}
+                : 'المخزن للمالك ومسؤول المخزن بس. لو محتاج تدخل عليه، كلم المالك يغيّر وظيفتك لمسؤول مخزن.'}
           </p>
         </div>
       </div>
@@ -739,11 +788,13 @@ function EditItemForm({
   busy,
   onSubmit,
   onCancel,
+  onDelete,
 }: {
   item: WarehouseItem;
   busy: boolean;
   onSubmit: (patch: { name: string; unit: string; minQty: number | null; archived: boolean }) => void;
   onCancel: () => void;
+  onDelete: () => void;
 }) {
   const [name, setName] = useState(item.name);
   const [unit, setUnit] = useState(item.unit);
@@ -775,6 +826,9 @@ function EditItemForm({
           onClick={() => onSubmit({ name, unit, minQty: minQty ? Number(minQty) : null, archived: !item.archived_at })}
         >
           {item.archived_at ? 'رجّعه للمخزن' : 'أرشفة الصنف'}
+        </FileButton>
+        <FileButton variant="ghost" onClick={onDelete}>
+          حذف الصنف
         </FileButton>
         <FileButton variant="ghost" onClick={onCancel}>إلغاء</FileButton>
       </div>
