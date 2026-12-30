@@ -39,6 +39,18 @@ function client() {
   return supabase;
 }
 
+export interface MyAccess {
+  is_owner: boolean;
+  job: MemberJob | null;
+  warehouse: boolean;
+}
+
+export async function fetchMyAccess(): Promise<MyAccess> {
+  const { data, error } = await client().rpc('my_access');
+  if (error) throw error;
+  return data as MyAccess;
+}
+
 export async function fetchOrgOverview(): Promise<OrgOverview> {
   const { data, error } = await client().rpc('org_overview');
   if (error) throw error;
