@@ -37,9 +37,31 @@ export interface WarehouseMovement {
   void_of: string | null;
   void_reason: string | null;
   voided: boolean;
+  pending_request: boolean;
+  request_id: string | null;
 }
 
 export type WarehouseJob = 'engineer' | 'storekeeper' | null;
+
+export interface WarehouseRequest {
+  id: string;
+  movement_id: string;
+  reason: string;
+  proposed: Record<string, unknown>;
+  status: 'pending' | 'approved' | 'rejected';
+  created_by_email: string | null;
+  created_at: string;
+  decided_by_email: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  item: string;
+  unit: string;
+  kind: 'in' | 'out' | 'void';
+  qty: number;
+  engineer: string | null;
+  place: string | null;
+  occurred_on: string;
+}
 
 export interface WarehouseState {
   org: string;
@@ -49,6 +71,7 @@ export interface WarehouseState {
   today: string;
   items: WarehouseItem[];
   movements: WarehouseMovement[];
+  requests: WarehouseRequest[];
 }
 
 export interface DailyReportItem {
@@ -114,6 +137,7 @@ export async function loadWarehouse(): Promise<WarehouseState> {
       movements: Number(item.movements),
     })),
     movements: (state.movements || []).map((row) => ({ ...row, qty: Number(row.qty) })),
+    requests: (state.requests || []).map((row) => ({ ...row, qty: Number(row.qty) })),
   };
 }
 
@@ -193,6 +217,37 @@ export async function addMovement(input: {
   if (error) fail(error);
   const result = data as { id: string; remaining: number };
   return { id: result.id, remaining: Number(result.remaining) };
+}
+
+export async function requestChange(input: {
+  movementId: string;
+  reason: string;
+  qty?: number | null;
+  engineer?: string;
+  place?: string;
+  note?: string;
+  occurredOn?: string;
+}): Promise<{ id: string }> {
+  const { data, error } = await client().rpc('warehouse_request_change', {
+    p_movement_id: input.movementId,
+    p_reason: input.reason,
+    p_qty: input.qty ?? null,
+    p_engineer: input.engineer || null,
+    p_place: input.place || null,
+    p_note: input.note || null,
+    p_occurred_on: input.occurredOn || null,
+  });
+  if (error) fail(error);
+  return data as { id: string };
+}
+
+export async function decideRequest(id: string, approve: boolean, note?: string): Promise<void> {
+  const { error } = await client().rpc('warehouse_decide_request', {
+    p_request_id: id,
+    p_approve: approve,
+    p_note: note || null,
+  });
+  if (error) fail(error);
 }
 
 export async function voidMovement(id: string, reason: string): Promise<void> {

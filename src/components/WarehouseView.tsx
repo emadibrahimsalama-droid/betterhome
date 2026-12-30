@@ -7,8 +7,10 @@ import { FileButton, FileCard } from '../ui/FileKit';
 import {
   addItem,
   addMovement,
+  decideRequest,
   loadDailyReport,
   loadWarehouse,
+  requestChange,
   updateItem,
   voidMovement,
   type DailyReport,
@@ -59,6 +61,11 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [voidFor, setVoidFor] = useState<string>('');
   const [voidReason, setVoidReason] = useState('');
   const [editItem, setEditItem] = useState<string>('');
+  const [askFor, setAskFor] = useState<string>('');
+  const [askReason, setAskReason] = useState('');
+  const [askQty, setAskQty] = useState('');
+  const [askEngineer, setAskEngineer] = useState('');
+  const [askPlace, setAskPlace] = useState('');
   const [report, setReport] = useState<DailyReport | null>(null);
   const [reportDate, setReportDate] = useState('');
   const [reportMsg, setReportMsg] = useState('');
@@ -94,6 +101,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
     movements.forEach((row) => row.place && set.add(row.place));
     return Array.from(set).slice(0, 12);
   }, [movements]);
+  const requests = state?.requests || [];
+  const pending = requests.filter((row) => row.status === 'pending');
   const todayMoves = movements.filter((row) => row.occurred_on === today && row.kind !== 'void');
   const lowItems = items.filter((item) => !item.archived_at && item.min_qty !== null && item.remaining < Number(item.min_qty));
 
@@ -165,6 +174,7 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
           <div className="hz-wh-stat"><span>أصناف</span><b>{items.filter((item) => !item.archived_at).length}</b></div>
           <div className="hz-wh-stat"><span>حركات النهارده</span><b>{todayMoves.length}</b></div>
           <div className={lowItems.length ? 'hz-wh-stat is-low' : 'hz-wh-stat'}><span>تحت الحد</span><b>{lowItems.length}</b></div>
+          {pending.length > 0 && <div className="hz-wh-stat is-low"><span>طلبات معلقة</span><b>{pending.length}</b></div>}
         </div>
 
         <div className="hz-tabs" role="tablist" aria-label="المخازن">
@@ -183,6 +193,62 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
         </div>
 
         {note && <p className="hz-copymsg" role="status">{note}</p>}
+
+        {tab === 'items' && pending.length > 0 && (
+          <div className="hz-block">
+            <span className="hz-label">طلبات في انتظار الموافقة</span>
+            {pending.map((request) => (
+              <div className="hz-wh-request" key={request.id}>
+                <div className="hz-wh-move-head">
+                  <span className="hz-wh-badge is-void">طلب تصحيح</span>
+                  <span className="hz-wh-move-qty">{qtyText(request.qty)} {request.unit}</span>
+                  <span className="hz-wh-move-item">{request.item}</span>
+                </div>
+                <div className="hz-wh-move-meta">
+                  <span>الحركة: {KIND_LABEL[request.kind]} · {dayText(request.occurred_on)}</span>
+                  <span>اللي طلبها: {request.created_by_email || '—'}</span>
+                  <span>{timeText(request.created_at)}</span>
+                </div>
+                <p className="hz-wh-move-note">السبب: {request.reason}</p>
+                {Object.keys(request.proposed || {}).length > 0 && (
+                  <p className="hz-wh-move-note">
+                    التصحيح المطلوب: {Object.entries(request.proposed).map(([key, value]) => `${({ qty: 'الكمية', engineer: 'المهندس', place: 'المكان', note: 'ملاحظة', occurred_on: 'التاريخ' } as Record<string, string>)[key] || key} ${String(value)}`).join(' · ')}
+                  </p>
+                )}
+                {state?.is_owner ? (
+                  <div className="hz-owner-actions">
+                    <FileButton
+                      variant="primary"
+                      disabled={busy === request.id}
+                      onClick={() =>
+                        run(request.id, async () => {
+                          await decideRequest(request.id, true);
+                          setNote('تمت الموافقة، والتصحيح اتسجل في السجل.');
+                        }, '')
+                      }
+                    >
+                      {busy === request.id ? 'بيتنفذ...' : 'وافق'}
+                    </FileButton>
+                    <FileButton
+                      variant="ghost"
+                      disabled={busy === request.id}
+                      onClick={() =>
+                        run(request.id, async () => {
+                          await decideRequest(request.id, false);
+                          setNote('الطلب اترفض، والحركة زي ما هي.');
+                        }, '')
+                      }
+                    >
+                      ارفض
+                    </FileButton>
+                  </div>
+                ) : (
+                  <p className="hz-hint">مستني موافقة المالك. الحركة زي ما هي لحد ما يحسم الطلب.</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {tab === 'items' && (
           <>
@@ -301,11 +367,73 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                 {row.note && <p className="hz-wh-move-note">{row.note}</p>}
                 {row.kind === 'void' && <p className="hz-wh-move-void">ملغية: {row.void_reason}</p>}
                 {row.voided && row.kind !== 'void' && <p className="hz-wh-move-void">الحركة دي ملغية بإذن المالك.</p>}
+                {row.pending_request && <p className="hz-wh-move-void">فيه طلب تصحيح معلق على الحركة دي.</p>}
                 {state?.is_owner && row.kind !== 'void' && !row.voided && (
                   <div className="hz-owner-actions">
                     <FileButton variant="ghost" onClick={() => { setVoidFor(voidFor === row.id ? '' : row.id); setVoidReason(''); }}>
                       {voidFor === row.id ? 'إقفال' : 'إلغاء الحركة'}
                     </FileButton>
+                  </div>
+                )}
+                {!state?.is_owner && canWrite && row.kind !== 'void' && !row.voided && !row.pending_request && (
+                  <div className="hz-owner-actions">
+                    <FileButton
+                      variant="ghost"
+                      onClick={() => {
+                        setAskFor(askFor === row.id ? '' : row.id);
+                        setAskReason('');
+                        setAskQty('');
+                        setAskEngineer(row.engineer || '');
+                        setAskPlace(row.place || '');
+                      }}
+                    >
+                      {askFor === row.id ? 'إقفال' : 'اطلب تصحيح'}
+                    </FileButton>
+                  </div>
+                )}
+                {askFor === row.id && (
+                  <div className="hz-wh-form">
+                    <span className="hz-label">طلب تصحيح — الحركة مش هتتغير غير بموافقة المالك</span>
+                    <label className="hz-field hz-field-wide">
+                      <span className="hz-label">سبب الطلب</span>
+                      <input className="hz-input" value={askReason} onChange={(event) => setAskReason(event.target.value)} placeholder="مثال: الكمية اتكتبت غلط" />
+                    </label>
+                    <div className="hz-fields">
+                      <label className="hz-field">
+                        <span className="hz-label">الكمية الصح ({row.unit})</span>
+                        <input className="hz-input" dir="ltr" inputMode="decimal" value={askQty} onChange={(event) => setAskQty(event.target.value)} placeholder={qtyText(row.qty)} />
+                      </label>
+                      <label className="hz-field">
+                        <span className="hz-label">المهندس</span>
+                        <input className="hz-input" value={askEngineer} onChange={(event) => setAskEngineer(event.target.value)} />
+                      </label>
+                      <label className="hz-field">
+                        <span className="hz-label">مكان الصرف</span>
+                        <input className="hz-input" value={askPlace} onChange={(event) => setAskPlace(event.target.value)} />
+                      </label>
+                    </div>
+                    <div className="hz-result-actions">
+                      <FileButton
+                        variant="primary"
+                        disabled={busy === 'ask'}
+                        onClick={() =>
+                          run('ask', async () => {
+                            await requestChange({
+                              movementId: row.id,
+                              reason: askReason,
+                              qty: askQty ? Number(askQty) : null,
+                              engineer: askEngineer,
+                              place: askPlace,
+                            });
+                            setAskFor('');
+                            setNote('طلبك راح للمالك، والحركة زي ما هي لحد ما يحسمه.');
+                          }, '')
+                        }
+                      >
+                        {busy === 'ask' ? 'بيبعت...' : 'ابعت الطلب للمالك'}
+                      </FileButton>
+                      <FileButton variant="ghost" onClick={() => setAskFor('')}>إلغاء</FileButton>
+                    </div>
                   </div>
                 )}
                 {voidFor === row.id && (
