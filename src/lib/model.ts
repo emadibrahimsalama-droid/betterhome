@@ -163,6 +163,8 @@ export function reportModelFrom(norm, projectName, dateLabel) {
   const grand = grandTotal(norm);
   const concretePart = sectionSummary("concrete", norm.concrete);
   const concreteMix = concretePart.settings.mix;
+  let plan: any = null;
+  let planMeta: any = null;
   const sections = SECTIONS.map((item) => {
     const data2 = norm[item.id];
     const part = sectionSummary(item.id, data2);
@@ -185,6 +187,10 @@ export function reportModelFrom(norm, projectName, dateLabel) {
     });
     if (item.id === "grid") {
       const g = part.grid || {};
+      if (g.survey && g.grid) {
+        plan = g.grid;
+        planMeta = { size: g.size, design: g.design, cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area };
+      }
       if (g.survey) {
         const where = `${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645\u064A ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0627\u0644\u0645\u063A\u0637\u0627\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
         if (g.cut > 0) {
@@ -366,6 +372,8 @@ export function reportModelFrom(norm, projectName, dateLabel) {
       }))
     },
     sections,
+    plan,
+    planMeta,
     grand: grand.cost,
     unpriced: grand.unpriced
   };

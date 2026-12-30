@@ -11,6 +11,8 @@ export const FONT = "Arial, 'Segoe UI', Tahoma, 'Noto Naskh Arabic', sans-serif"
 let logoCache: { url: string; data: string } | null = null;
 // The logo ships as a file, so the PDF and the Excel sheet fetch it once and
 // embed it as a data URI: the page rasteriser needs the bytes before it draws.
+import { gridPlanSvg } from './gridPlan';
+
 export async function logoDataUri(url) {
   const source = String(url || "");
   if (!source || source.startsWith("data:")) return source;
@@ -142,6 +144,17 @@ export function measure(html) {
   document.body.removeChild(holder);
   return height;
 }
+export function planHtml(model) {
+  if (!model.plan || !model.planMeta) return "";
+  const svg = gridPlanSvg(model.plan, { maxWidth: 640 });
+  const meta = model.planMeta;
+  return `<div style="margin:6px 0 10px;padding:8px 10px;border:1px solid #e6dccd;border-radius:8px;background:#fffdf9">
+      <div style="font-size:10px;color:#6b5847;margin-bottom:6px" dir="rtl">مخطط الشبكة والحفر والردم في كل خانة</div>
+      <div style="display:flex;justify-content:center">${svg}</div>
+      <div style="margin-top:6px;font-size:9px;color:#8a8078;line-height:1.7" dir="rtl">البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية برّه حدود الرفع. مقاس الخانة ${num(model.planMeta.size, 0)} × ${num(model.planMeta.size, 0)} م · منسوب التصميم ${num(model.planMeta.design, 3)} م · الخلايا المغطاة ${num(model.planMeta.cells, 0)} وخارج الرفع ${num(model.planMeta.outside, 0)}</div>
+    </div>`;
+}
+
 export function buildBlocks(model) {
   const blocks = [];
   model.sections.forEach((section) => {
@@ -156,6 +169,9 @@ export function buildBlocks(model) {
     }
     const notes = notesHtml(section);
     if (notes) blocks.push({ html: notes, height: 0, kind: "notes" });
+    if (section.id === "grid" && model.plan) {
+      blocks.push({ html: planHtml(model), height: 0, kind: "plan" });
+    }
   });
   blocks.push({ html: grandHtml(model), height: 0, kind: "grand" });
   blocks.forEach((block) => {
@@ -410,7 +426,7 @@ export function cellXml(ref, cell) {
   if (typeof cell.v === "number") return `<c r="${ref}"${style}><v>${cell.v}</v></c>`;
   return `<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(cell.v)}</t></is></c>`;
 }
-export function sheetXml(rows, widths, options = {}) {
+export function sheetXml(rows, widths, options: any = {}) {
   const body = rows.map((row, rowIndex) => {
     const cells = row.map((cell, cellIndex) => cellXml(`${column(cellIndex)}${rowIndex + 1}`, cell)).join("");
     const tall = options.heights && options.heights[rowIndex + 1];
@@ -420,8 +436,10 @@ export function sheetXml(rows, widths, options = {}) {
   const cols = widths.map((width, index) => `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join("");
   const freeze = options.freeze ? `<pane ySplit="${options.freeze}" topLeftCell="A${options.freeze + 1}" activePane="bottomLeft" state="frozen"/>` : "";
   const filter = options.filter ? `<autoFilter ref="${options.filter}"/>` : "";
+  const drawing = options.drawing === false ? "" : '<drawing r:id="rId1"/>';
+  const selected = options.selected === false ? "" : ' tabSelected="1"';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView rightToLeft="1" tabSelected="1" workbookViewId="0">${freeze}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData>${filter}<drawing r:id="rId1"/></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView rightToLeft="1"${selected} workbookViewId="0">${freeze}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData>${filter}${drawing}</worksheet>`;
 }
 export function logoBytes(dataUri) {
   const comma = String(dataUri || "").indexOf(",");
@@ -435,6 +453,35 @@ export function logoBytes(dataUri) {
     return null;
   }
 }
+
+// The grid as a sheet: the same layout as the plan, one row per north band and
+// one column per east band, each cell carrying its volume and the colour that
+// says cut, fill or outside the survey.
+export function gridSheetRows(plan, meta) {
+  const rows = [];
+  rows.push([null, null, { v: "\u0645\u062E\u0637\u0637 \u0627\u0644\u0634\u0628\u0643\u0629 \u0648\u0627\u0644\u062D\u0641\u0631 \u0648\u0627\u0644\u0631\u062F\u0645", s: 2 }]);
+  rows.push([null, null, { v: `\u0645\u0642\u0627\u0633 \u0627\u0644\u062E\u0627\u0646\u0629 ${num(meta.size, 0)} \xD7 ${num(meta.size, 0)} \u0645 \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${num(meta.design, 3)} \u0645`, s: 1 }]);
+  rows.push([null, null, { v: `\u062D\u0641\u0631 ${round2(meta.cut)} \u0645\xB3 \xB7 \u0631\u062F\u0645 ${round2(meta.fill)} \u0645\xB3 \xB7 \u0627\u0644\u0635\u0627\u0641\u064A ${round2(Math.abs(meta.net))} \u0645\xB3 ${meta.net >= 0 ? "\u062D\u0641\u0631" : "\u0631\u062F\u0645"} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${round2(meta.area)} \u0645\xB2`, s: 1 }]);
+  rows.push([]);
+  const header = [{ v: "N \\ E", s: 9 }];
+  for (let i = 0; i < plan.cols; i += 1) header.push({ v: round2(plan.originE + (i + 0.5) * plan.size), s: 9 });
+  rows.push(header);
+  for (let j = plan.rows - 1; j >= 0; j -= 1) {
+    const line = [{ v: round2(plan.originN + (j + 0.5) * plan.size), s: 9 }];
+    for (let i = 0; i < plan.cols; i += 1) {
+      const cell = plan.cells.find((item) => item.i === i && item.j === j);
+      if (!cell || !cell.inside) line.push({ s: 8 });
+      else if (cell.cut > 0) line.push({ v: round2(cell.cut), s: 6 });
+      else if (cell.fill > 0) line.push({ v: -round2(cell.fill), s: 7 });
+      else line.push({ v: 0, s: 6 });
+    }
+    rows.push(line);
+  }
+  rows.push([]);
+  rows.push([null, null, { v: "\u0627\u0644\u0628\u0631\u062A\u0642\u0627\u0644\u064A \u062D\u0641\u0631 \xB7 \u0627\u0644\u0623\u0632\u0631\u0642 \u0631\u062F\u0645 (\u0628\u0627\u0644\u0633\u0627\u0644\u0628) \xB7 \u0627\u0644\u0631\u0645\u0627\u062F\u064A \u0628\u0631\u0651\u0647 \u062D\u062F\u0648\u062F \u0627\u0644\u0631\u0641\u0639", s: 1 }]);
+  return rows;
+}
+
 export async function buildXlsx(model) {
   model = { ...model, logo: await logoDataUri(model.logo) };
   const encoder = new TextEncoder();
@@ -558,7 +605,7 @@ export async function buildXlsx(model) {
     {
       name: "[Content_Types].xml",
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`)
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${model.plan ? '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' : ''}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`)
     },
     {
       name: "_rels/.rels",
@@ -568,17 +615,17 @@ export async function buildXlsx(model) {
     {
       name: "xl/workbook.xml",
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="\u0627\u0644\u062D\u0635\u0631" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="\u0627\u0644\u062D\u0635\u0631" sheetId="1" r:id="rId1"/>${model.plan ? '<sheet name="\u0627\u0644\u0634\u0628\u0643\u0629" sheetId="2" r:id="rId3"/>' : ''}</sheets></workbook>`)
     },
     {
       name: "xl/_rels/workbook.xml.rels",
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`)
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${model.plan ? '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' : ''}</Relationships>`)
     },
     {
       name: "xl/styles.xml",
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="5"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="16"/><color rgb="FF2A1810"/><name val="Arial"/></font><font><b/><sz val="12"/><color rgb="FF2A1810"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2EDE7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFD8D0C8"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>`)
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="5"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font><font><b/><sz val="16"/><color rgb="FF2A1810"/><name val="Arial"/></font><font><b/><sz val="12"/><color rgb="FF2A1810"/><name val="Arial"/></font></fonts><fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2EDE7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF6D9C6"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFCFD9E8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEFE9E1"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top/><bottom style="thin"><color rgb="FFD8D0C8"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/></cellXfs></styleSheet>`)
     },
     { name: "xl/worksheets/sheet1.xml", data: encoder.encode(sheetXml(rows, widths, { freeze: 7, filter, heights: { 1: 20, 3: 22, 4: 17 } })) },
     {
@@ -591,6 +638,14 @@ export async function buildXlsx(model) {
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1524000" cy="952500"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="\u0634\u0639\u0627\u0631 \u0627\u0644\u0645\u0628\u0627\u0646\u064A"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`)
     },
+    ...(model.plan
+      ? [{
+          name: "xl/worksheets/sheet2.xml",
+          data: encoder.encode(
+            sheetXml(gridSheetRows(model.plan, model.planMeta), [14, ...new Array(model.plan.cols).fill(7)], { drawing: false, selected: false }),
+          ),
+        }]
+      : []),
     {
       name: "xl/drawings/_rels/drawing1.xml.rels",
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
