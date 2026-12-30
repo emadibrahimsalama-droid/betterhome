@@ -39,7 +39,7 @@ export function OwnerPanel({
   onChanged: () => Promise<void>;
   onOpen: (project: OrgProject) => void;
 }) {
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [job, setJob] = useState<MemberJob>('engineer');
   const [note, setNote] = useState('');
@@ -80,14 +80,16 @@ export function OwnerPanel({
           <span className="hz-label">إضافة عضو جديد</span>
           <div className="hz-fields">
             <label className="hz-field">
-              <span className="hz-label">الإيميل</span>
+              <span className="hz-label">اسم المستخدم</span>
               <input
                 className="hz-input"
                 dir="ltr"
                 autoComplete="off"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="name@example.com"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="ahmed"
               />
             </label>
             <label className="hz-field">
@@ -127,15 +129,18 @@ export function OwnerPanel({
             variant="primary"
             disabled={busy === 'create'}
             onClick={() => {
-              void run('create', () => createMember(email.trim(), password, job), 'تم إنشاء الحساب، وادّيله الإيميل وكلمة السر.').then(() => {
-                setEmail('');
+              void run('create', () => createMember(username.trim(), password, job), 'تم إنشاء الحساب، وادّيله اسم المستخدم وكلمة السر.').then(() => {
+                setUsername('');
                 setPassword('');
               });
             }}
           >
             {busy === 'create' ? 'بيتعمل...' : 'أضف العضو'}
           </FileButton>
-          <span className="hz-hint">إنت اللي بتحدد كلمة السر، وتقدر تغيّرها له في أي وقت من تحت.</span>
+          <span className="hz-hint">
+            اسم المستخدم من 3 لـ20 حرف إنجليزي أو أرقام أو . _ - (مثال: ahmed). إنت اللي بتحدد اسم المستخدم وكلمة السر،
+            والعضو بيدخل بيهم وبس — ومش يقدر يغيّرهم.
+          </span>
         </div>
 
         <div className="hz-block">
@@ -145,7 +150,7 @@ export function OwnerPanel({
               <div className="hz-owner-row" key={member.user_id}>
                 <div className="hz-owner-main">
                   <span className="hz-owner-mail" dir="ltr">
-                    {member.email}
+                    {member.username || member.email}
                   </span>
                   <span className="hz-owner-meta">
                     {member.role === 'owner' ? 'المالك' : member.disabled_at ? 'موقوف' : JOB_LABEL[member.job || 'engineer']} · {member.projects} مشروع ·
@@ -170,7 +175,7 @@ export function OwnerPanel({
                       className="hz-projects-btn"
                       disabled={busy === member.user_id}
                       onClick={() => {
-                        const next = window.prompt('كلمة السر الجديدة للعضو (' + member.email + ')');
+                        const next = window.prompt('كلمة السر الجديدة للعضو (' + (member.username || member.email) + ')');
                         if (!next) return;
                         void run(member.user_id, () => setMemberPassword(member.user_id, next), 'تم تغيير كلمة السر.');
                       }}
@@ -205,7 +210,7 @@ export function OwnerPanel({
                 )}
                 {confirmDelete === member.user_id ? (
                   <div className="hz-owner-confirm">
-                    <span className="hz-projects-note">حذف «{member.email}» نهائي؟</span>
+                    <span className="hz-projects-note">حذف «{member.username || member.email}» نهائي؟</span>
                     <label className="hz-owner-check">
                       <input
                         type="checkbox"

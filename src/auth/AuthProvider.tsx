@@ -22,6 +22,16 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+// Members sign in with a username; auth needs an address, so the username is
+// mapped to the same fixed internal address the database creates for it. An
+// input that already looks like an address (the owner's) is used as it is.
+export const MEMBER_EMAIL_DOMAIN = 'members.hasr.app';
+export function loginEmail(value: string): string {
+  const text = value.trim();
+  if (!text) return text;
+  return text.includes('@') ? text : `${text.toLowerCase()}@${MEMBER_EMAIL_DOMAIN}`;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -66,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async signIn(email, password) {
         setError(null);
         if (!supabase) throw new Error('SUPABASE_NOT_CONFIGURED');
-        const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { error: err } = await supabase.auth.signInWithPassword({ email: loginEmail(email), password });
         if (err) {
           setError(err.message);
           throw err;

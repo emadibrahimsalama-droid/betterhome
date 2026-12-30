@@ -25,7 +25,7 @@ export function LoginScreen() {
     setError('');
     setNote('');
     if (!email.trim()) {
-      setError('اكتب الإيميل الأول');
+      setError('اكتب اسم المستخدم أو الإيميل الأول');
       return;
     }
     if (mode !== 'reset' && password.length < 6) {
@@ -56,7 +56,7 @@ export function LoginScreen() {
         message === 'SUPABASE_NOT_CONFIGURED'
           ? 'قاعدة البيانات مش متوصلة. راجع إعدادات المشروع.'
           : message === 'Invalid login credentials'
-            ? 'الإيميل أو كلمة السر غير صحيحة'
+            ? 'اسم المستخدم أو كلمة السر غير صحيحة'
             : message === 'Email not confirmed'
               ? 'لازم تأكد الإيميل الأول من الرسالة اللي وصلتك'
               : message,
@@ -94,9 +94,9 @@ export function LoginScreen() {
         <input
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          placeholder="الإيميل"
+          placeholder="اسم المستخدم أو الإيميل"
           autoComplete="username"
-          inputMode="email"
+          inputMode="text"
           dir="ltr"
           spellCheck={false}
           autoCapitalize="none"

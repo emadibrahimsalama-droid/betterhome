@@ -9,6 +9,7 @@ export type MemberJob = 'engineer' | 'storekeeper';
 export interface OrgMember {
   user_id: string;
   email: string;
+  username: string | null;
   role: 'owner' | 'member';
   job: MemberJob | null;
   created_at: string;
@@ -57,10 +58,14 @@ export async function fetchOrgOverview(): Promise<OrgOverview> {
   return data as OrgOverview;
 }
 
-export async function createMember(email: string, password: string, job: MemberJob = 'engineer') {
-  const { data, error } = await client().rpc('admin_create_member', { p_email: email, p_password: password, p_job: job });
+export async function createMember(username: string, password: string, job: MemberJob = 'engineer') {
+  const { data, error } = await client().rpc('admin_create_member', {
+    p_username: username,
+    p_password: password,
+    p_job: job,
+  });
   if (error) throw new Error(error.message || 'تعذر إنشاء الحساب');
-  return data as { user_id: string; email: string; job: MemberJob };
+  return data as { user_id: string; username: string; email: string; job: MemberJob };
 }
 
 export async function setMemberJob(userId: string, job: MemberJob) {
