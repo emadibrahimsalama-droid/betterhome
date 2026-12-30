@@ -214,6 +214,100 @@ function solve3(m: number[][], rhs: number[]): [number, number, number] | null {
   return [x[0], x[1], x[2]];
 }
 
+// Delaunay triangulation (Bowyer-Watson). The triangles are the surveyed
+// surface: a cell counts only when its centre falls inside one of them, which is
+// what keeps an L-shaped or notched site honest, and the level inside a triangle
+// is the plane through its three shots.
+interface Tri {
+  a: number;
+  b: number;
+  c: number;
+}
+
+function circumcircle(a: SurveyPoint, b: SurveyPoint, c: SurveyPoint) {
+  const d = 2 * (a.e * (b.n - c.n) + b.e * (c.n - a.n) + c.e * (a.n - b.n));
+  if (Math.abs(d) < 1e-12) return null;
+  const a2 = a.e * a.e + a.n * a.n;
+  const b2 = b.e * b.e + b.n * b.n;
+  const c2 = c.e * c.e + c.n * c.n;
+  const ux = (a2 * (b.n - c.n) + b2 * (c.n - a.n) + c2 * (a.n - b.n)) / d;
+  const uy = (a2 * (c.e - b.e) + b2 * (a.e - c.e) + c2 * (b.e - a.e)) / d;
+  const r2 = (a.e - ux) * (a.e - ux) + (a.n - uy) * (a.n - uy);
+  return { x: ux, y: uy, r2 };
+}
+
+export function delaunay(points: SurveyPoint[]): Tri[] {
+  const n = points.length;
+  if (n < 3) return [];
+  // super triangle well outside every shot
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+  for (const p of points) {
+    minE = Math.min(minE, p.e);
+    maxE = Math.max(maxE, p.e);
+    minN = Math.min(minN, p.n);
+    maxN = Math.max(maxN, p.n);
+  }
+  const span = Math.max(maxE - minE, maxN - minN, 1) * 20;
+  const midE = (minE + maxE) / 2;
+  const midN = (minN + maxN) / 2;
+  const all: SurveyPoint[] = points.concat([
+    { id: '__s1', e: midE - span, n: midN - span, z: 0 },
+    { id: '__s2', e: midE + span, n: midN - span, z: 0 },
+    { id: '__s3', e: midE, n: midN + span, z: 0 },
+  ]);
+  let triangles: Tri[] = [{ a: n, b: n + 1, c: n + 2 }];
+  for (let i = 0; i < n; i += 1) {
+    const p = all[i];
+    const edges: Array<[number, number]> = [];
+    const keep: Tri[] = [];
+    for (const tri of triangles) {
+      const cc = circumcircle(all[tri.a], all[tri.b], all[tri.c]);
+      const inside = cc ? (p.e - cc.x) * (p.e - cc.x) + (p.n - cc.y) * (p.n - cc.y) <= cc.r2 + 1e-9 : false;
+      if (inside) {
+        edges.push([tri.a, tri.b], [tri.b, tri.c], [tri.c, tri.a]);
+      } else {
+        keep.push(tri);
+      }
+    }
+    // drop shared edges (they appear twice)
+    const boundary: Array<[number, number]> = [];
+    for (let k = 0; k < edges.length; k += 1) {
+      const [u, v] = edges[k];
+      let shared = false;
+      for (let m = 0; m < edges.length; m += 1) {
+        if (m === k) continue;
+        const [x, y] = edges[m];
+        if ((x === u && y === v) || (x === v && y === u)) {
+          shared = true;
+          break;
+        }
+      }
+      if (!shared) boundary.push([u, v]);
+    }
+    const fresh: Tri[] = boundary.map(([u, v]) => ({ a: u, b: v, c: i }));
+    triangles = keep.concat(fresh);
+  }
+  return triangles.filter((tri) => tri.a < n && tri.b < n && tri.c < n);
+}
+
+// the triangle containing a point, and the weight of each of its corners
+function locate(points: SurveyPoint[], triangles: Tri[], e: number, n: number) {
+  for (const tri of triangles) {
+    const a = points[tri.a];
+    const b = points[tri.b];
+    const c = points[tri.c];
+    const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+    if (Math.abs(det) < 1e-12) continue;
+    const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+    const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+    const l3 = 1 - l1 - l2;
+    if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) {
+      return { z: l1 * a.z + l2 * b.z + l3 * c.z, tri };
+    }
+  }
+  return null;
+}
+
 export interface GridCell {
   i: number; // column index (easting)
   j: number; // row index (northing)
@@ -255,7 +349,7 @@ export function computeGrid(points: SurveyPoint[], size: number, design: number)
   const originN = Math.floor(bounds.minN / step) * step;
   const cols = Math.ceil((bounds.maxE - originE) / step);
   const rows = Math.ceil((bounds.maxN - originN) / step);
-  const hull = convexHull(points);
+  const triangles = delaunay(points);
   const cells: GridCell[] = [];
   let cutTotal = 0;
   let fillTotal = 0;
@@ -270,8 +364,9 @@ export function computeGrid(points: SurveyPoint[], size: number, design: number)
     for (let i = 0; i < cols; i += 1) {
       const e = originE + (i + 0.5) * step;
       const n = originN + (j + 0.5) * step;
-      const inside = insideHull(hull, e, n);
-      const ground = inside ? interpolate(points, e, n) : null;
+      const hit = triangles.length ? locate(points, triangles, e, n) : null;
+      const inside = hit !== null || (triangles.length === 0 && insideHull(convexHull(points), e, n));
+      const ground = hit ? hit.z : inside ? interpolate(points, e, n) : null;
       let cut = 0;
       let fill = 0;
       if (inside && ground !== null) {
