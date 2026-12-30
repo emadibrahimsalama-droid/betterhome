@@ -10,6 +10,7 @@ const SIZES = ['1', '2', '5', '10', '20'];
 
 export function SurveyImport({ value, onChange }: { value: any; onChange: (patch: any) => void }) {
   const [message, setMessage] = useState('');
+  const [pasted, setPasted] = useState('');
   const g = gridCalc(value);
   const grid = g.grid;
 
@@ -19,21 +20,75 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     return { cellPx, width: grid.cols * cellPx, height: grid.rows * cellPx };
   }, [grid]);
 
-  async function importFile(file: File | null) {
-    if (!file) return;
-    setMessage('');
-    try {
-      const text = await file.text();
-      const parsed = parseSdr(text);
-      if (parsed.points.length < 3) {
-        setMessage('الملف مافيهوش 3 نقاط صالحة على الأقل، فمش هينفع نحسب شبكة منه.');
+  // Reading a picked file on a phone: Blob.text() is missing on older Android
+  // WebViews, so fall back to FileReader, and say what went wrong instead of
+  // staying quiet.
+  function readText(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (typeof file.text === 'function') {
+        file.text().then(resolve).catch(() => readWithReader());
         return;
       }
-      onChange({ survey: parsed.points, surveyName: file.name, design: '', gridSize: value.gridSize || '5' });
-      setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من ${file.name}${parsed.skipped ? ` · ${fmt(parsed.skipped, 0)} سطر مش مفهوم اتخطى` : ''}.`);
-    } catch {
-      setMessage('مش قادر أقرا الملف ده.');
+      readWithReader();
+      function readWithReader() {
+        try {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('reader'));
+          reader.readAsText(file);
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('reader'));
+        }
+      }
+    });
+  }
+
+  async function importFile(file: File | null) {
+    if (!file) {
+      console.info('[SDR] no file was chosen');
+      setMessage('مافيش ملف اتختار. لو مفيش نافذة اختيار بتفتح، افتح «الصق محتوى الملف» تحت.');
+      return;
     }
+    setMessage('');
+    console.info('[SDR] chosen', { name: file.name || '(بدون اسم)', type: file.type || '(بدون نوع)', size: file.size });
+    try {
+      if (!file.size) {
+        setMessage('الملف فاضي (0 بايت). جرّب تبعته تاني أو تختاره من مكان تاني.');
+        return;
+      }
+      const text = await readText(file);
+      if (!text.trim()) {
+        setMessage('الملف اتقرا لكن مافيهوش نص. اتأكد إنه ملف SDR مش صورة أو PDF.');
+        return;
+      }
+      const parsed = parseSdr(text);
+      console.info('[SDR] parsed', { points: parsed.points.length, skipped: parsed.skipped, format: parsed.format, firstLine: text.split(/\r?\n/)[0] });
+      if (parsed.points.length < 3) {
+        const first = (text.split(/\r?\n/).find((line) => line.trim()) || '').slice(0, 60);
+        setMessage(
+          `الملف اتقرا لكن مافيهوش نقاط SDR صالحة (لقي ${fmt(parsed.points.length, 0)} نقطة). أول سطر في الملف: «${first}». ` +
+            'المطلوب سطور بتبدأ بـ 08TP وفيها رقم النقطة والإحداثي والمنسوب.',
+        );
+        return;
+      }
+      onChange({ survey: parsed.points, surveyName: file.name || 'ملف بدون اسم', design: '', gridSize: value.gridSize || '5' });
+      setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من ${file.name || 'ملف بدون اسم'}${parsed.skipped ? ` · ${fmt(parsed.skipped, 0)} سطر اتخطى` : ''}.`);
+    } catch (error) {
+      console.error('[SDR] read failed', error);
+      setMessage('مش قادر أقرا الملف ده من المتصفح. جرّب تنزّله على الجهاز تاني، أو افتح «الصق محتوى الملف» تحت والصق الكلام.');
+    }
+  }
+
+  function importText(text: string) {
+    setMessage('');
+    const parsed = parseSdr(text);
+    console.info('[SDR] pasted text parsed', { points: parsed.points.length, skipped: parsed.skipped });
+    if (parsed.points.length < 3) {
+      setMessage(`الكلام الملصوق مافيهوش نقاط SDR صالحة (لقي ${fmt(parsed.points.length, 0)} نقطة).`);
+      return;
+    }
+    onChange({ survey: parsed.points, surveyName: 'نص ملصوق', design: '', gridSize: value.gridSize || '5' });
+    setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من النص الملصوق.`);
   }
 
   return (
@@ -44,10 +99,12 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
           استورد ملف SDR
           <input
             type="file"
-            accept=".sdr,.SDR,.txt"
             onChange={(event) => {
-              void importFile(event.target.files?.[0] || null);
-              event.target.value = '';
+              const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+              void importFile(picked);
+              // clearing the value lets the same file be picked again; the File
+              // object above is already held, so the read is not affected
+              window.setTimeout(() => { event.target.value = ''; }, 0);
             }}
           />
         </label>
@@ -59,6 +116,22 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
         {value.surveyName && <span className="hz-hint hz-survey-name" dir="ltr">{value.surveyName}</span>}
       </div>
       {message && <p className="hz-copymsg" role="status">{message}</p>}
+
+      <details className="hz-survey-paste">
+        <summary>الصق محتوى الملف</summary>
+        <textarea
+          className="hz-text"
+          rows={6}
+          dir="ltr"
+          value={pasted}
+          onChange={(event) => setPasted(event.target.value)}
+          placeholder={'00NMSDR33 ...\n08TP   1  683155.546  805485.025  2.038'}
+        />
+        <button type="button" className="hz-projects-btn" onClick={() => importText(pasted)}>اقرأ النص</button>
+        <span className="hz-hint">
+          لو نافذة اختيار الملف مش بتفتح على الموبايل: افتح ملف SDR بأي برنامج نصوص، انسخ الكلام كله، والصقه هنا.
+        </span>
+      </details>
 
       {g.survey && g.bounds && (
         <>

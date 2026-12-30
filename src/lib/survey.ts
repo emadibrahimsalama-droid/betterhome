@@ -31,38 +31,64 @@ export interface SdrParse {
 // Other record types (00NM header, 10NM job, 06NM scale, 01NM instrument,
 // 03NM heights) are read for the header only and otherwise ignored.
 export function parseSdr(text: string): SdrParse {
-  const clean = String(text || '').replace(/\r\n?/g, '\n');
-  const lines = clean.split('\n');
+  // survey files arrive from a phone, a card or a mail attachment: CRLF, a BOM,
+  // a stray blank line or a file saved with a different record layout. Read what
+  // looks like a point and say how many lines were left alone.
+  const clean = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const lines = clean.split("\n");
   const points: SurveyPoint[] = [];
   let skipped = 0;
-  let format = '';
-  let job = '';
+  let format = "";
+  let job = "";
+  const seen = new Set<string>();
   for (const raw of lines) {
-    const line = raw.replace(/\s+$/, '');
-    if (!line) continue;
+    const line = raw.replace(/\s+$/, "");
+    if (!line.trim()) continue;
     const code = line.slice(0, 2);
-    if (code === '00') {
-      const match = /SDR\s*33[^\n]*/i.exec(line);
+    if (code === "00") {
+      const match = /SDR\s*\d+[^\n]*/i.exec(line);
       if (match) format = match[0].trim();
       continue;
     }
-    if (code === '10') {
+    if (code === "10") {
       job = line.slice(4, 20).trim();
       continue;
     }
-    if (code !== '08') continue;
+    if (code !== "08") continue;
+
+    // the documented layout first: fixed width after the record code
     const rest = line.slice(4);
-    const id = rest.slice(0, 16).trim();
-    const e = Number(rest.slice(16, 32).trim());
-    const n = Number(rest.slice(32, 48).trim());
-    const z = Number(rest.slice(48, 64).trim());
+    let id = rest.slice(0, 16).trim();
+    let e = Number(rest.slice(16, 32).trim());
+    let n = Number(rest.slice(32, 48).trim());
+    let z = Number(rest.slice(48, 64).trim());
+
+    // if that does not read as numbers, take the four leading fields in order
     if (!Number.isFinite(e) || !Number.isFinite(n) || !Number.isFinite(z)) {
+      const fields = rest.trim().split(/\s+/);
+      const numbers = fields.map((field) => Number(field)).filter((value) => Number.isFinite(value));
+      if (numbers.length >= 3) {
+        const tail = numbers.slice(-3);
+        e = tail[0];
+        n = tail[1];
+        z = tail[2];
+        // the id is whatever comes before the numbers on that line
+        id = fields.length >= 4 ? fields[0] : String(points.length + 1);
+      } else {
+        skipped += 1;
+        continue;
+      }
+    }
+
+    const key = `${e.toFixed(3)}|${n.toFixed(3)}`;
+    if (seen.has(key)) {
       skipped += 1;
       continue;
     }
+    seen.add(key);
     points.push({ id: id || String(points.length + 1), e, n, z });
   }
-  return { points, skipped, format: format || 'SDR33', job };
+  return { points, skipped, format: format || "SDR33", job };
 }
 
 export interface SurveyBounds {

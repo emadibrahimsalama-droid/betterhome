@@ -9,12 +9,24 @@
 import { supabase, isConfigured } from './supabase';
 
 const SESSION_KEY = 'hasr-shamel-session';
+const DEVICE_KEY = 'hasr-shamel-device';
 
 export function mySessionId(): string {
   let id = window.localStorage.getItem(SESSION_KEY);
   if (!id) {
     id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
     window.localStorage.setItem(SESSION_KEY, id);
+  }
+  return id;
+}
+
+// A device id that stays put: the same phone or browser keeps it across
+// sign-ins, so the owner's notification can say whether the device is new.
+export function deviceId(): string {
+  let id = window.localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    window.localStorage.setItem(DEVICE_KEY, id);
   }
   return id;
 }
@@ -47,6 +59,7 @@ export async function startSession(sessionId: string): Promise<{ replaced: boole
   const { data, error } = await client().rpc('start_session', {
     p_session_id: sessionId,
     p_device: deviceLabel(),
+    p_device_id: deviceId(),
   });
   if (error) throw error;
   const result = (data || {}) as { replaced?: boolean };
@@ -96,6 +109,7 @@ export interface SigninEvent {
   id: string;
   account: string | null;
   device: string | null;
+  device_id: string | null;
   created_at: string;
   seen_at: string | null;
 }
@@ -103,7 +117,7 @@ export interface SigninEvent {
 export async function fetchSigninEvents(limit = 20): Promise<SigninEvent[]> {
   const { data, error } = await client()
     .from('signin_events')
-    .select('id, account, device, created_at, seen_at')
+    .select('id, account, device, device_id, created_at, seen_at')
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw error;
