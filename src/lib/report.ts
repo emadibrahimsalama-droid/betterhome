@@ -77,6 +77,7 @@ export function coverHtml(model) {
           <div style="font-size:20px;font-weight:bold;color:#1c1917">${esc(model.title)}</div>
           ${model.project ? `<div style="font-size:15px;font-weight:bold;color:#0f6b5f;margin-top:6px" dir="rtl">${esc("\u0627\u0644\u0645\u0634\u0631\u0648\u0639: " + model.project)}</div>` : ""}
           <div style="font-size:13px;color:#5c4133;margin-top:4px">${esc(model.company)}</div>
+          ${model.caption ? `<div style="font-size:12px;font-weight:bold;color:#0f6b5f;margin-top:4px" dir="rtl">${esc(model.caption)}</div>` : ""}
           <div style="font-size:16px;font-weight:bold;color:#2A1810;margin-top:6px;letter-spacing:0.01em" dir="rtl">${esc(model.owner)}</div>
           <div style="font-size:13px;font-weight:bold;color:#2A1810;margin-top:2px;text-align:right" dir="ltr">${esc(model.phone)}</div>
           <div style="font-size:12px;color:#6b625c;margin-top:4px">${esc(model.date)}</div>

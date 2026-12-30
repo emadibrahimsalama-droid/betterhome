@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "build:pages": "vite build --base=/hasr-shamel/",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:betterhome": "vite build --mode betterhome --base=/betterhome/"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

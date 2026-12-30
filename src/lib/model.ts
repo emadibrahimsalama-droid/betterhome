@@ -303,6 +303,7 @@ export function reportModelFrom(norm, projectName, dateLabel) {
     company: BRAND.company,
     project: projectName || "",
     title: "\u062D\u0635\u0631 \u0634\u0627\u0645\u0644",
+    caption: BRAND.caption || "",
     date: dateLabel,
     logo: BRAND.logo,
     mix: {
