@@ -1,0 +1,155 @@
+// The account corner: one button, one panel.
+//
+// The links used to sit in a row of small text under the logo, which read as a
+// cramped line on a phone. The warehouse button stays out because it is used
+// every day; everything about the account lives behind one menu, and the menu
+// button carries the count of sign-in notices the owner has not seen yet.
+
+import { useEffect, useState } from 'react';
+import { supabase } from '../data/supabase';
+import { fetchSigninEvents, markSigninEventsSeen, type SigninEvent } from '../data/sessions';
+
+function when(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(date);
+}
+
+export function AccountMenu({
+  email,
+  state,
+  isOwner,
+  canOwner,
+  onPassword,
+  onOwner,
+  onSignOut,
+}: {
+  email: string;
+  state: string;
+  isOwner: boolean;
+  canOwner: boolean;
+  onPassword: () => void;
+  onOwner: () => void;
+  onSignOut: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [notices, setNotices] = useState(false);
+  const [events, setEvents] = useState<SigninEvent[]>([]);
+  const [failed, setFailed] = useState(false);
+
+  async function reload() {
+    if (!isOwner) return;
+    try {
+      setEvents(await fetchSigninEvents(30));
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!isOwner) return;
+    void reload();
+    if (!supabase) return;
+    const channel = supabase
+      .channel('signin-events')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'signin_events' }, () => {
+        void reload();
+      })
+      .subscribe();
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [isOwner]);
+
+  const unseen = events.filter((event) => !event.seen_at);
+
+  async function openNotices() {
+    setNotices(true);
+    setOpen(false);
+    const ids = unseen.map((event) => event.id);
+    if (ids.length > 0) {
+      try {
+        await markSigninEventsSeen(ids);
+        setEvents((current) => current.map((event) => (ids.includes(event.id) ? { ...event, seen_at: new Date().toISOString() } : event)));
+      } catch {
+        /* the badge stays until the next successful read */
+      }
+    }
+  }
+
+  return (
+    <div className="hz-account">
+      <button
+        type="button"
+        className={open ? 'hz-account-btn is-open' : 'hz-account-btn'}
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-label="حسابي"
+      >
+        <span className="hz-account-btn-label">حسابي</span>
+        <span className="hz-account-btn-bars" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        {unseen.length > 0 && <span className="hz-badge">{unseen.length}</span>}
+      </button>
+
+      {open && (
+        <>
+          <div className="hz-account-scrim" onClick={() => setOpen(false)} />
+          <div className="hz-account-panel" role="menu">
+            <div className="hz-account-head">
+              <span className="hz-account-mail" dir="ltr">{email}</span>
+              {state && <span className="hz-account-state">{state}</span>}
+            </div>
+            {isOwner && (
+              <button type="button" className="hz-account-item" role="menuitem" onClick={() => void openNotices()}>
+                <span>إشعارات الدخول</span>
+                {unseen.length > 0 && <span className="hz-account-count">{unseen.length}</span>}
+              </button>
+            )}
+            {isOwner && (
+              <button type="button" className="hz-account-item" role="menuitem" onClick={() => { setOpen(false); onPassword(); }}>
+                كلمة السر
+              </button>
+            )}
+            {canOwner && (
+              <button type="button" className="hz-account-item" role="menuitem" onClick={() => { setOpen(false); onOwner(); }}>
+                لوحة المالك
+              </button>
+            )}
+            <button type="button" className="hz-account-item is-exit" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }}>
+              خروج
+            </button>
+          </div>
+        </>
+      )}
+
+      {notices && (
+        <div className="hz-notice-wrap" role="dialog" aria-label="إشعارات الدخول">
+          <div className="hz-notice-box">
+            <div className="hz-notice-head">
+              <span>إشعارات الدخول</span>
+              <button type="button" className="hz-account-out" onClick={() => setNotices(false)}>إغلاق</button>
+            </div>
+            <p className="hz-notice-note">
+              لما حساب بيدخل من جهاز تاني، الجلسة القديمة بتتقفل على طول، والسطر ده بيقول مين دخل وامتى.
+            </p>
+            {failed && <p className="hz-notice-empty">مش قادر أجيب الإشعارات دلوقتي.</p>}
+            {!failed && events.length === 0 && <p className="hz-notice-empty">مفيش دخول من جهاز تاني لحد دلوقتي.</p>}
+            {events.map((event) => (
+              <div className="hz-notice-row" key={event.id}>
+                <span className="hz-notice-account">{event.account || 'حساب'}</span>
+                <span className="hz-notice-text">
+                  دخل من جهاز تاني{event.device ? ` (${event.device})` : ''} · {when(event.created_at)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
