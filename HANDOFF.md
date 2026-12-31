@@ -28,6 +28,16 @@ Playwright with the system Chrome: `chromium.launch({ executablePath: '/usr/bin/
 - finishing: pick تشطيبات, add an إنترلوك line (area, paver size, waste, kerbs, sand thickness, price, labour) and a سيراميك line with its own labour rate, press PDF and Excel, read the files back, then reload and confirm both lines survived.
 - numbers to expect: 120 m² at 20×20 cm with 5% waste = 126 m², 3,150 pavers, 6.00 m³ sand at 5 cm, material 22,680 and labour 5,670 at 180 and 45 per m².
 
+## Warehouse (built 2026-12-31, migrations 0022–0024 applied to both projects)
+- Permits: `warehouse-permits` bucket (private, org-scoped policies), `warehouse_movement_files`, `warehouse_attach_permit()` (the path must sit under the movement's own folder). The screen shows a movement's permits as chips opening a one-hour signed link, and `أضف إذن` uploads JPG/PNG/PDF up to 10 MB. The day's PDF prints them as an appendix; the Excel carries an `الأذون` column and a third sheet.
+- Stock count: `warehouse_counts` (one per item per day) and `warehouse_set_count()`. The report row, the PDF balances table and the Excel show `الجرد` and `الفرق`. The variance is shown, never applied to the ledger.
+- Report edit request: `warehouse_report_requests`, `warehouse_request_report_edit()`, `warehouse_decide_report_request()` (owner only). A report has no edit and no delete; the member asks and the owner decides.
+- `warehouse_daily_report()` now returns each movement's id and each item's id, its counted figure and the variance.
+
+## Applying a migration without retyping it
+Create a scoped personal access token in the Supabase dashboard (Account → Access Tokens: Project scope, both projects, Database → Read and write), keep it in a file, and POST each migration file's contents to
+`https://api.supabase.com/v1/projects/<ref>/database/query` with `Authorization: Bearer <token>`. Verify with a read query after each one, then delete the token. Do not retype SQL into the editor.
+
 ## Open work
-1. Warehouse batch (permits upload, movement ledger, daily report per item, edit-request approval) — still not started.
+1. A live pass on the warehouse screen with the deployed build: a test item and movement, an image permit and a PDF permit, a count with a deliberate variance, a report edit request approved as the owner, then remove the test data.
 2. The reports list screen already deletes reports; the author/date/sign-in line now prints on the files.
