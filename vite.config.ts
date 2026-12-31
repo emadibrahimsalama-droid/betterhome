@@ -1,3 +1,4 @@
+import { copyFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -54,6 +55,19 @@ export default defineConfig(({ mode }) => {
             .replace(/<link rel="manifest" href="[^"]*" \/>/, `<link rel="manifest" href="${brand.manifest}" />`)
             .replace(/href="icons\/favicon-64\.png"/, `href="${brand.icon}"`)
             .replace(/href="icons\/apple-touch-icon\.png"/, `href="${brand.apple}"`);
+        },
+      },
+      {
+        // Each site hands out its own iPhone profile at /install.mobileconfig.
+        // Both files live in public/ because the two deployments share one tree,
+        // so the edition decides which one is copied to the built site.
+        name: 'install-profile',
+        closeBundle() {
+          const source =
+            edition === 'betterhome'
+              ? 'public/betterhome-install.mobileconfig'
+              : 'public/hasr-install.mobileconfig';
+          copyFileSync(source, 'dist/install.mobileconfig');
         },
       },
     ],
