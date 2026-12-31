@@ -40,34 +40,22 @@ self.addEventListener('fetch', (event) => {
   if (isSupabase(url)) return; // straight to the network, untouched
 
   if (request.mode === 'navigate') {
-    // network first: a phone that already has an old shell must still get the
-    // new build on its next open. The cache is the fallback, not the source.
     event.respondWith(
       (async () => {
         const cache = await caches.open(SHELL);
+        // network first: a phone that still holds an old shell must get the new
+        // build on its next open, without anyone clearing anything
         try {
           const response = await fetch(request, { cache: 'no-store' });
           if (response && response.ok) {
-            await cache.put(SHELL_URL, response.clone());
+            cache.put(SHELL_URL, response.clone()).catch(() => {});
             return response;
           }
         } catch {
-          /* offline: fall through to the cached shell */
+          /* offline: fall back to the shell we kept */
         }
-        return (await cache.match(SHELL_URL)) || fetch(request);
-      })(),
-    );
-    return;
-  }
-)
-          .catch(() => null);
-        if (cached) {
-          // Paint from the cache now; the fetch above refreshes it for next time.
-          network.catch(() => {});
-          return cached;
-        }
-        const fresh = await network;
-        return fresh || Response.error();
+        const cached = await cache.match(SHELL_URL);
+        return cached || Response.error();
       })(),
     );
     return;
