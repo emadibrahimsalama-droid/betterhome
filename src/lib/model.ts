@@ -23,6 +23,8 @@ import {
   pilePartRate,
   pilePartQty,
   pilePartUnit,
+  pilePartText,
+  pileMixCost,
   pilePartsCost,
   pileUnitPrice,
   pileDiaCm,
@@ -346,10 +348,10 @@ export function pileBreakdownNotes(section, data) {
   (data && data.brackets || []).forEach((bracket) => {
     (bracket && bracket.lines || []).forEach((line) => {
       if (!isPile(line)) return;
-      const parts = pileParts(line.pile).filter((part) => pilePartRate(line, part) > 0);
+      const parts = pileParts(line.pile).filter((part) => (part.mix ? pileMixCost(line) > 0 : pilePartRate(line, part) > 0));
       if (!parts.length) return;
       const label = `${pileType(line.pile).label} ${Number(line.count) || 0} \u00D7 \u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645 \u00D7 ${fmt(pileDepth(line))} \u0645`;
-      const body = parts.map((part) => `${part.label} ${fmt(pilePartRate(line, part))} \u00D7 ${fmt(pilePartQty(line, part))} = ${fmt(pilePartRate(line, part) * pilePartQty(line, part))}`).join(" \xB7 ");
+      const body = parts.map((part) => pilePartText(line, part)).join(" \xB7 ");
       notes.push(`${label}: ${body} \xB7 \u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 ${fmt(pileUnitPrice(line))} \u062C.\u0645`);
     });
   });

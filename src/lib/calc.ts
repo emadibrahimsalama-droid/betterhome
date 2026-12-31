@@ -176,37 +176,84 @@ export function pileDepth(line) {
   const v = Number(line && line.len);
   return Number.isFinite(v) && v > 0 ? v : 0;
 }
-// A pile is not one price: it is a set of operations, and every pile has the
-// same ones — drilling, a temporary casing, a reinforcement cage, the concrete,
-// carrying the spoil away, and breaking the head back to level. A bentonite
-// pile adds one line of its own: the bentonite material itself. Each component
-// carries its own rate on its own basis — the pile, the metre of depth, or the
-// cubic metre of pile — and the pile's price is their sum. The list is data:
-// change a label, add a component, or give it another type here, and the form,
+// A pile is not one price: it is the work and the material that go into it.
+// A bentonite pile is drilling plus the bentonite material; a concrete pile is
+// drilling plus its reinforcement mesh plus the concrete itself. The line's own
+// مصنعية is the labour part, kept apart the way every other line keeps it. Each
+// component carries its own rate on its own basis — the pile, the metre of
+// depth, or the cubic metre of pile — and the pile's material price is their
+// sum. The list is data: change a label or add a component here, and the form,
 // the line, the report and the sheet all follow.
 export const PILE_PARTS = [
-  { id: "bentonite", label: "بنتونايت", unit: "m3", types: ["bentonite"] },
   { id: "drill", label: "حفر", unit: "m", types: ["bentonite", "concrete"] },
-  { id: "casing", label: "كاسينج مؤقت", unit: "m", types: ["bentonite", "concrete"] },
-  { id: "cage", label: "قفص حديد التسليح", unit: "pile", types: ["bentonite", "concrete"] },
-  { id: "tremie", label: "صب الخرسانة بالترمبة", unit: "m3", types: ["bentonite", "concrete"] },
-  { id: "disposal", label: "التخلص من نواتج الحفر والمخلفات", unit: "m3", types: ["bentonite", "concrete"] },
-  { id: "head", label: "تكييش رأس الخازوق وقطع الزيادة", unit: "pile", types: ["bentonite", "concrete"] }
+  // the bentonite is a mix, not a volume: so many kilos per cubic metre of
+  // pile, at a price per kilo, the same way the concrete mix is written
+  { id: "bentonite", label: "بنتونايت", unit: "m3", ratio: true, types: ["bentonite"] },
+  { id: "mesh", label: "شبكة حديد", unit: "pile", types: ["concrete"] },
+  { id: "concrete", label: "خرسانة", unit: "m3", mix: true, types: ["concrete"] }
 ];
 export function pileParts(type) {
   const id = pileTypeId(type);
   return PILE_PARTS.filter((part) => (part.types || []).indexOf(id) !== -1);
 }
 export function pilePartUnit(part) {
-  return part && part.unit === "m" ? "\u0645.\u0637" : part && part.unit === "m3" ? "\u0645\xB3" : "\u062E\u0627\u0632\u0648\u0642";
+  return part && part.unit === "m" ? "\u0645.\u0637" : part && (part.unit === "m3" || part.ratio) ? "\u0645\xB3" : "\u062E\u0627\u0632\u0648\u0642";
+}
+// the kilos of a mix component per cubic metre of pile
+export function pileRatio(line, part) {
+  const raw = line && line.ratios && line.ratios[part.id];
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 // how much of a component one pile takes: one pile, its depth in metres, or
 // its own cubic metres
 export function pilePartQty(line, part) {
   const count = Number(line && line.count) || 0;
+  const perPile = count > 0 ? pileVol(line) / count : 0;
+  // a mix component is the kilos its ratio gives for one pile
+  if (part && part.ratio) return perPile * pileRatio(line, part);
   if (part && part.unit === "m") return pileDepth(line);
-  if (part && part.unit === "m3") return count > 0 ? pileVol(line) / count : 0;
+  if (part && part.unit === "m3") return perPile;
   return 1;
+}
+// one component as a sentence: the ratio, the quantity it makes, and the cost
+// The mix a pile is poured to, per cubic metre: the same shape as the section's
+// concrete mix, and the same arithmetic. 400 kg of cement is the minimum for a
+// pile, with 0.40 m³ sand, 0.80 m³ aggregate (1 : 1.5 : 3 by volume) and a
+// water/cement of 0.50. All of it is editable on the line.
+export const PILE_MIX_DEFAULTS = {
+  cementQty: "400",
+  sandQty: "0.40",
+  aggQty: "0.80",
+  waterQty: "0.20"
+};
+export function pileMixOf(line) {
+  const source = line && line.mix && typeof line.mix === "object" ? line.mix : {};
+  const out = { ...PILE_MIX_DEFAULTS };
+  Object.keys(source).forEach((key) => {
+    const value = source[key];
+    if (value === null || value === undefined || String(value).trim() === "") return;
+    out[key] = String(value);
+  });
+  return out;
+}
+export function pileMixCost(line) {
+  return mixCost(pileMixOf(line)).total;
+}
+export function pilePartText(line, part) {
+  const rate = pilePartRate(line, part);
+  const qty = pilePartQty(line, part);
+  if (part && part.mix) {
+    const perPile = (Number(line && line.count) || 0) > 0 ? pileVol(line) / (Number(line.count) || 1) : 0;
+    const per = pileMixCost(line);
+    const body = mixLines(pileMixOf(line)).filter((row) => row.qty > 0).map((row) => `${row.label} ${fmt(row.qty, 2)} ${row.unit}`).join(" + ");
+    return `${part.label} ${body} = ${fmt(per)} \u062C.\u0645/\u0645\xB3 \xD7 ${fmt(perPile)} \u0645\xB3 = ${fmt(per * perPile)}`;
+  }
+  if (part && part.ratio) {
+    const perPile = (Number(line && line.count) || 0) > 0 ? pileVol(line) / (Number(line.count) || 1) : 0;
+    return `${part.label} ${fmt(pileRatio(line, part))} \xD7 ${fmt(perPile)} \u0645\xB3 = ${fmt(qty)} \u0645\xB3 \xD7 ${fmt(rate)} = ${fmt(rate * qty)}`;
+  }
+  return `${part.label} ${fmt(rate)} \xD7 ${fmt(qty)} = ${fmt(rate * qty)}`;
 }
 export function pilePartRate(line, part) {
   const raw = line && line.parts && line.parts[part.id];
@@ -214,8 +261,14 @@ export function pilePartRate(line, part) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 export function pilePartsCost(line) {
+  const count = Number(line && line.count) || 0;
+  const perPile = count > 0 ? pileVol(line) / count : 0;
   let total = 0;
   pileParts(line && line.pile).forEach((part) => {
+    if (part.mix) {
+      total += pileMixCost(line) * perPile;
+      return;
+    }
     total += pilePartRate(line, part) * pilePartQty(line, part);
   });
   return total;
