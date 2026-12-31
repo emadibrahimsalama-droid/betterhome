@@ -11,8 +11,11 @@ import {
   deleteItem,
   deleteMovement,
   loadDailyReport,
+  decideReportEdit,
   loadPermits,
+  loadReportEditRequests,
   loadWarehouse,
+  requestReportEdit,
   setCount,
   permitKind,
   permitLink,
@@ -23,6 +26,7 @@ import {
   type DailyReport,
   type WarehouseItem,
   type WarehouseMovement,
+  type ReportEditRequest,
   type WarehousePermit,
   type WarehouseState,
 } from '../data/warehouse';
@@ -80,6 +84,11 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [permitBusy, setPermitBusy] = useState('');
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [countBusy, setCountBusy] = useState('');
+  const [reportRequests, setReportRequests] = useState<ReportEditRequest[]>([]);
+  const [askEdit, setAskEdit] = useState(false);
+  const [editReason, setEditReason] = useState('');
+  const [editWanted, setEditWanted] = useState('');
+  const [editBusy, setEditBusy] = useState('');
   const [report, setReport] = useState<DailyReport | null>(null);
   const [reportDate, setReportDate] = useState('');
   const [reportMsg, setReportMsg] = useState('');
@@ -87,9 +96,10 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
 
   async function refresh() {
     try {
-      const [next, files] = await Promise.all([loadWarehouse(), loadPermits()]);
+      const [next, files, edits] = await Promise.all([loadWarehouse(), loadPermits(), loadReportEditRequests()]);
       setState(next);
       setPermits(files);
+      setReportRequests(edits);
       setError('');
     } catch (problem: any) {
       setError(String(problem?.message || problem));
@@ -626,6 +636,114 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                   <span>منصرف <b>{report.totals.out}</b></span>
                   {report.totals.void > 0 && <span>إلغاء <b>{report.totals.void}</b></span>}
                   <span>أصناف <b>{report.totals.items}</b></span>
+                  {report.totals.counted ? <span>اتجردت <b>{report.totals.counted}</b></span> : null}
+                  {report.totals.variances ? <span>فروق <b>{report.totals.variances}</b></span> : null}
+                </div>
+                <div className="hz-block">
+                  <span className="hz-label">طلب تعديل على تقرير اليوم ده</span>
+                  <p className="hz-hint">
+                    التقرير snapshot: مفيش تعديل ولا حذف عليه. لو فيه حاجة غلط، ابعت طلب تعديل بسببك، وراح للمالك،
+                    ومش بيتنفذ غير لما يوافق.
+                  </p>
+                  <div className="hz-actions">
+                    <FileButton variant={askEdit ? 'ghost' : 'secondary'} onClick={() => setAskEdit((open) => !open)}>
+                      {askEdit ? 'إقفال' : 'طلب تعديل'}
+                    </FileButton>
+                  </div>
+                  {askEdit && (
+                    <div className="hz-wh-void">
+                      <input
+                        className="hz-input"
+                        placeholder="سبب الطلب"
+                        value={editReason}
+                        onChange={(event) => setEditReason(event.target.value)}
+                      />
+                      <input
+                        className="hz-input"
+                        placeholder="المطلوب تعديله (اختياري)"
+                        value={editWanted}
+                        onChange={(event) => setEditWanted(event.target.value)}
+                      />
+                      <FileButton
+                        variant="primary"
+                        disabled={editBusy === 'send'}
+                        onClick={async () => {
+                          if (!editReason.trim()) { setReportMsg('اكتب سبب الطلب الأول.'); return; }
+                          setEditBusy('send');
+                          setReportMsg('');
+                          try {
+                            await requestReportEdit({ on: report.date, reason: editReason.trim(), wanted: editWanted.trim() });
+                            setAskEdit(false);
+                            setEditReason('');
+                            setEditWanted('');
+                            setReportRequests(await loadReportEditRequests());
+                            setReportMsg('طلبك راح للمالك، والتقرير زي ما هو لحد ما يحسمه.');
+                          } catch (problem: any) {
+                            setReportMsg(String(problem?.message || problem));
+                          }
+                          setEditBusy('');
+                        }}
+                      >
+                        {editBusy === 'send' ? 'بيبعت...' : 'ابعت الطلب للمالك'}
+                      </FileButton>
+                    </div>
+                  )}
+                  {reportRequests.filter((row) => row.on_date === report.date).map((row) => (
+                    <div className="hz-wh-request" key={row.id}>
+                      <div className="hz-wh-move-head">
+                        <span className={row.status === 'pending' ? 'hz-wh-badge is-void' : 'hz-wh-badge is-in'}>
+                          {row.status === 'pending' ? 'طلب تعديل معلق' : row.status === 'approved' ? 'اتوافق عليه' : 'اترفض'}
+                        </span>
+                        <span className="hz-wh-move-item">{dayText(row.on_date)}</span>
+                      </div>
+                      <div className="hz-wh-move-meta">
+                        <span>اللي طلبه: {row.created_by_email || '—'}</span>
+                        <span>{timeText(row.created_at)}</span>
+                        {row.decided_at && <span>اتحسم: {timeText(row.decided_at)} · {row.decided_by_email || '—'}</span>}
+                      </div>
+                      <p className="hz-wh-move-note">السبب: {row.reason}</p>
+                      {row.wanted && <p className="hz-wh-move-note">المطلوب: {row.wanted}</p>}
+                      {row.decision_note && <p className="hz-wh-move-note">قرار المالك: {row.decision_note}</p>}
+                      {state?.is_owner && row.status === 'pending' && (
+                        <div className="hz-owner-actions">
+                          <FileButton
+                            variant="primary"
+                            disabled={editBusy === row.id}
+                            onClick={async () => {
+                              setEditBusy(row.id);
+                              try {
+                                await decideReportEdit({ id: row.id, approve: true });
+                                setReportRequests(await loadReportEditRequests());
+                                setReportMsg('اتوافق على الطلب. عدّل الحركة أو الجرد بنفسك من الشاشة.');
+                              } catch (problem: any) {
+                                setReportMsg(String(problem?.message || problem));
+                              }
+                              setEditBusy('');
+                            }}
+                          >
+                            {editBusy === row.id ? 'بيتنفذ...' : 'وافق'}
+                          </FileButton>
+                          <FileButton
+                            variant="ghost"
+                            disabled={editBusy === row.id}
+                            onClick={async () => {
+                              setEditBusy(row.id);
+                              try {
+                                await decideReportEdit({ id: row.id, approve: false });
+                                setReportRequests(await loadReportEditRequests());
+                                setReportMsg('اترفض الطلب.');
+                              } catch (problem: any) {
+                                setReportMsg(String(problem?.message || problem));
+                              }
+                              setEditBusy('');
+                            }}
+                          >
+                            ارفض
+                          </FileButton>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
                 <div className="hz-owner-table">
                   {report.items.map((item) => (

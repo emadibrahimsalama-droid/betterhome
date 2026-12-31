@@ -63,6 +63,21 @@ export interface WarehouseRequest {
   occurred_on: string;
 }
 
+// A request to change a day's report. A storekeeper cannot edit or delete a
+// report; he asks, the request is logged, and only the owner's decision closes it.
+export interface ReportEditRequest {
+  id: string;
+  on_date: string;
+  reason: string;
+  wanted: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_by_email: string | null;
+  created_at: string;
+  decided_by_email: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+}
+
 export interface WarehouseState {
   org: string;
   is_owner: boolean;
@@ -313,6 +328,34 @@ async function reportPermits(ids: string[], movements: any[]): Promise<DailyRepo
     });
   }
   return out;
+}
+
+export async function loadReportEditRequests(): Promise<ReportEditRequest[]> {
+  const { data, error } = await client()
+    .from('warehouse_report_requests')
+    .select('id, on_date, reason, wanted, status, created_by_email, created_at, decided_by_email, decided_at, decision_note')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throw error;
+  return (data || []) as ReportEditRequest[];
+}
+
+export async function requestReportEdit(input: { on: string; reason: string; wanted?: string }): Promise<void> {
+  const { error } = await client().rpc('warehouse_request_report_edit', {
+    p_on: input.on,
+    p_reason: input.reason,
+    p_wanted: input.wanted || null,
+  });
+  if (error) fail(error);
+}
+
+export async function decideReportEdit(input: { id: string; approve: boolean; note?: string }): Promise<void> {
+  const { error } = await client().rpc('warehouse_decide_report_request', {
+    p_id: input.id,
+    p_approve: input.approve,
+    p_note: input.note || null,
+  });
+  if (error) fail(error);
 }
 
 // The stock count of one item on one day. A variance is never applied to the
