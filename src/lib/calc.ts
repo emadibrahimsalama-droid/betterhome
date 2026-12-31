@@ -2,7 +2,7 @@
 // electrical/plumbing and finishing. Recovered from the shipped build and
 // verified statement-for-statement against it.
 
-import { computeGrid, surveyBounds, tinVolume, tinVolumeFromFaces, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
+import { computeGrid, surveyBounds, tinVolume, tinVolumeFromFaces, regionVolumes, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
 
 export const SECTIONS = [
   { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
@@ -342,13 +342,73 @@ export function gridCalc(data) {
   // boundary, against the design plane. The cell grid stays as the drawing and
   // as the approximate cross-check.
   const faces = Array.isArray(d.surfaceFaces) ? (d.surfaceFaces as number[][]) : [];
-  const tin =
-    survey.length >= 3 && Number.isFinite(design)
+
+  // A site can be several regions, each with its own design level: the plot at
+  // -3.00 and the mine at -4.80, measured apart and added up. A single old-style
+  // boundary is read as one region, so saved projects keep their numbers.
+  const rawRegions = Array.isArray(d.regions) ? d.regions : [];
+  const regionDefs = rawRegions
+    .map((region, index) => ({
+      id: String(region && region.id != null ? region.id : `r${index + 1}`),
+      name: String((region && region.name) || `منطقة ${index + 1}`),
+      points: boundaryPoints(region && region.points),
+      design: parseNum(region && region.design),
+      refArea: region && region.refArea != null ? String(region.refArea) : "",
+      refCut: region && region.refCut != null ? String(region.refCut) : "",
+      refFill: region && region.refFill != null ? String(region.refFill) : "",
+    }))
+    .filter((region) => region.points.length >= 3);
+  if (!regionDefs.length && boundary.length >= 3) {
+    regionDefs.push({
+      id: "site",
+      name: "\u0627\u0644\u0645\u0648\u0642\u0639",
+      points: boundary,
+      design,
+      refArea: d.refArea != null ? String(d.refArea) : "",
+      refCut: d.refCut != null ? String(d.refCut) : "",
+      refFill: d.refFill != null ? String(d.refFill) : "",
+    });
+  }
+  const regionResults = regionDefs.length
+    ? regionVolumes(
+        survey,
+        faces.length ? faces : null,
+        regionDefs.map((region) => ({ id: region.id, name: region.name, points: region.points, design: region.design })),
+      )
+    : [];
+  const regionTotals = regionResults.length
+    ? regionResults.reduce(
+        (sum, region) => ({
+          area: sum.area + region.area,
+          cut: sum.cut + region.cut,
+          fill: sum.fill + region.fill,
+          net: sum.net + region.net,
+        }),
+        { area: 0, cut: 0, fill: 0, net: 0 },
+      )
+    : null;
+  const clipPolys = regionDefs.map((region) => region.points).filter((poly) => poly.length >= 3);
+  const tin = regionTotals
+    ? {
+        area: regionTotals.area,
+        cut: regionTotals.cut,
+        fill: regionTotals.fill,
+        net: regionTotals.net,
+        triangles: faces.length,
+        bounded: regionResults.every((region) => region.bounded),
+        boundaryArea: 0,
+        minGround: 0,
+        maxGround: 0,
+      }
+    : survey.length >= 3 && Number.isFinite(design)
       ? faces.length
         ? tinVolumeFromFaces(survey, faces, design, boundary)
         : tinVolume(survey, design, boundary)
       : null;
-  const computed = survey.length >= 3 && Number.isFinite(design) ? computeGrid(survey, size, design, boundary) : null;
+  const computed =
+    survey.length >= 3 && Number.isFinite(design)
+      ? computeGrid(survey, size, design, clipPolys.length ? clipPolys : boundary)
+      : null;
 
   if (computed) {
     const cut = tin ? tin.cut : computed.cutTotal;
@@ -382,6 +442,12 @@ export function gridCalc(data) {
       minGround: tin ? tin.minGround : computed.minGround,
       maxGround: tin ? tin.maxGround : computed.maxGround,
       tin: tin as TinResult | null,
+      regions: regionResults.map((region, index) => ({
+        ...region,
+        refArea: regionDefs[index].refArea,
+        refCut: regionDefs[index].refCut,
+        refFill: regionDefs[index].refFill,
+      })),
       bounded: Boolean(tin && tin.bounded),
       boundary,
       boundaryArea: boundaryArea(boundary),

@@ -361,7 +361,7 @@ export interface GridCell {
 
 export interface GridResult {
   size: number;
-  boundary?: BoundaryPoint[] | null;
+  boundary?: BoundaryPoint[] | BoundaryPoint[][] | null;
   design: number;
   cols: number;
   rows: number;
@@ -384,7 +384,7 @@ export function computeGrid(
   points: SurveyPoint[],
   size: number,
   design: number,
-  boundary?: BoundaryPoint[] | null,
+  boundary?: BoundaryPoint[] | BoundaryPoint[][] | null,
 ): GridResult | null {
   const bounds = surveyBounds(points);
   if (!bounds) return null;
@@ -396,6 +396,11 @@ export function computeGrid(
   const cols = Math.ceil((bounds.maxE - originE) / step);
   const rows = Math.ceil((bounds.maxN - originN) / step);
   const triangles = delaunay(points);
+  const polygons: BoundaryPoint[][] = !boundary
+    ? []
+    : Array.isArray((boundary as any)[0])
+      ? (boundary as BoundaryPoint[][]).filter((poly) => poly && poly.length >= 3)
+      : [(boundary as BoundaryPoint[])].filter((poly) => poly && poly.length >= 3);
   const cells: GridCell[] = [];
   let cutTotal = 0;
   let fillTotal = 0;
@@ -414,7 +419,7 @@ export function computeGrid(
       // a cell counts only when it is inside the surveyed surface and, when a
       // plot boundary is set, inside the plot as well
       const inSurface = hit !== null || (triangles.length === 0 && insideHull(convexHull(points), e, n));
-      const inside = inSurface && (boundary && boundary.length >= 3 ? pointInPolygon(boundary, e, n) : true);
+      const inside = inSurface && (polygons.length ? polygons.some((poly) => pointInPolygon(poly, e, n)) : true);
       const ground = hit ? hit.z : inside ? interpolate(points, e, n) : null;
       let cut = 0;
       let fill = 0;
@@ -437,7 +442,7 @@ export function computeGrid(
   }
   return {
     size: step,
-    boundary: boundary && boundary.length >= 3 ? boundary : null,
+    boundary: polygons.length ? polygons : null,
     design,
     cols,
     rows,
@@ -817,4 +822,55 @@ export function parseLandXml(text: string, reference?: SurveyPoint[]): LandXmlSu
     boundary: boundary.length >= 3 ? boundary : [],
     order,
   };
+}
+
+// A site split into regions, each with its own design level: the plot at -3.00
+// and the mine at -4.80, measured separately and added up, the way Civil 3D
+// reports two volume surfaces.
+export interface DesignRegion {
+  id: string;
+  name: string;
+  points: BoundaryPoint[];
+  design: number;
+}
+
+export interface RegionResult {
+  id: string;
+  name: string;
+  design: number;
+  area: number;
+  cut: number;
+  fill: number;
+  net: number;
+  bounded: boolean;
+}
+
+export function regionVolumes(
+  points: SurveyPoint[],
+  faces: number[][] | null,
+  regions: DesignRegion[],
+): RegionResult[] {
+  if (!points || points.length < 3 || !regions || !regions.length) return [];
+  const triangles: Tri[] = faces && faces.length
+    ? faces
+        .filter((face) => face && face.length === 3)
+        .map((face) => ({ a: face[0], b: face[1], c: face[2] }))
+        .filter((tri) => tri.a >= 0 && tri.b >= 0 && tri.c >= 0 && tri.a < points.length && tri.b < points.length && tri.c < points.length)
+    : delaunay(points);
+  if (!triangles.length) return [];
+  return regions.map((region) => {
+    const volume = Number.isFinite(region.design)
+      ? volumeOver(points, triangles, region.design, region.points && region.points.length >= 3 ? region.points : null)
+      : null;
+    return {
+      id: region.id,
+      name: region.name,
+      design: region.design,
+      area: volume ? volume.area : 0,
+      cut: volume ? volume.cut : 0,
+      fill: volume ? volume.fill : 0,
+      net: volume ? volume.net : 0,
+      bounded: Boolean(volume && volume.bounded),
+    };
+  });
 }

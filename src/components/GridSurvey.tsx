@@ -24,6 +24,28 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   const [boundaryText, setBoundaryText] = useState('');
   const [boundaryEdit, setBoundaryEdit] = useState(false);
   const dragIndex = useRef<number | null>(null);
+  const [cornerE, setCornerE] = useState('');
+  const [cornerN, setCornerN] = useState('');
+
+  // The site is a list of regions, each with its own outline and design level.
+  // The panel edits one at a time; the totals add them up.
+  const regions: any[] = Array.isArray(value.regions) ? value.regions : [];
+  const active = Math.max(0, Math.min(Number(value.activeRegion) || 0, Math.max(regions.length - 1, 0)));
+  const region = regions[active] || null;
+  const regionPoints: Array<{ e: number; n: number }> = region && Array.isArray(region.points) ? region.points : [];
+
+  function patchRegion(patch: any) {
+    const next = regions.slice();
+    const base = next[active] || { id: `r${Date.now()}`, name: `منطقة ${active + 1}`, points: [], design: '', refArea: '', refCut: '', refFill: '' };
+    next[active] = { ...base, ...patch };
+    onChange({ regions: next, activeRegion: active });
+  }
+
+  function addRegion() {
+    const next = regions.concat([{ id: `r${Date.now()}`, name: `منطقة ${regions.length + 1}`, points: [], design: value.design || '', refArea: '', refCut: '', refFill: '' }]);
+    onChange({ regions: next, activeRegion: next.length - 1 });
+    setBoundaryEdit(true);
+  }
   const g = gridCalc(value);
   const grid = g.grid;
 
@@ -119,7 +141,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
       return;
     }
     const area = boundaryArea(points);
-    onChange({ boundary: points, boundaryName: source });
+    patchRegion({ points });
     setMessage(`${source}: حدود الموقع اتقرأت — ${fmt(points.length, 0)} نقطة · المساحة ${fmt(area, 0)} م².`);
   }
 
@@ -149,20 +171,37 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     return { e: Math.round(e * 100) / 100, n: Math.round(n * 100) / 100 };
   }
 
+  // a tap near a survey shot lands on that shot, so a corner can be put exactly
+  // on a measured point instead of a pixel beside it
+  function snap(point: { e: number; n: number } | null) {
+    if (!point || !grid) return point;
+    const tolerance = grid.size * 0.75;
+    let best = point;
+    let bestDistance = tolerance * tolerance;
+    for (const shot of g.points || []) {
+      const distance = (shot.e - point.e) ** 2 + (shot.n - point.n) ** 2;
+      if (distance < bestDistance) {
+        best = { e: shot.e, n: shot.n };
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
   function addCorner(event: React.PointerEvent<SVGSVGElement>) {
     if (!boundaryEdit) return;
-    const point = planPoint(event);
+    const point = snap(planPoint(event));
     if (!point) return;
-    onChange({ boundary: [...(g.boundary || []), point], boundaryName: 'مرسومة في البرنامج' });
+    patchRegion({ points: regionPoints.concat([point]), name: region ? region.name : `منطقة ${active + 1}` });
   }
 
   function moveCorner(event: React.PointerEvent<SVGSVGElement>) {
     if (dragIndex.current === null) return;
-    const point = planPoint(event);
+    const point = snap(planPoint(event));
     if (!point) return;
-    const next = (g.boundary || []).slice();
+    const next = regionPoints.slice();
     next[dragIndex.current] = point;
-    onChange({ boundary: next, boundaryName: 'مرسومة في البرنامج' });
+    patchRegion({ points: next });
   }
 
   async function importSurfaceFile(file: File | null) {
@@ -276,81 +315,133 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                 ))}
               </select>
             </label>
-            <label className="hz-field">
-              <span className="hz-label">منسوب التصميم (م)</span>
-              <span className="hz-design-row">
-                <input
-                  className="hz-input"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={value.design ?? ''}
-                  placeholder={fmt(g.bounds.avgZ, 3)}
-                  onChange={(event) => onChange({ design: event.target.value })}
-                />
-                <button
-                  type="button"
-                  className="hz-account-out hz-design-sign"
-                  aria-label="اقلب إشارة المنسوب"
-                  title="سالب / موجب"
-                  onClick={() => onChange({ design: flipSign(value.design) })}
-                >
-                  ±
-                </button>
-              </span>
-            </label>
           </div>
-          <p className="hz-hint">لو الكيبورد مافيهوش علامة سالب، اكتب 3 وبعدين اضغط ± يبقى ‎-3.</p>
 
           <div className="hz-survey-boundary">
-            <span className="hz-label">حدود الموقع (بولي لاين)</span>
-            <div className="hz-survey-import">
-              <label className="hz-file-btn">
-                استورد حدود DXF
-                <input
-                  type="file"
-                  onChange={(event) => {
-                    const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
-                    void importBoundaryFile(picked);
-                    window.setTimeout(() => { event.target.value = ''; }, 0);
-                  }}
-                />
-              </label>
-              {g.boundary.length > 0 && (
-                <button type="button" className="hz-account-out" onClick={() => { onChange({ boundary: [], boundaryName: '' }); setMessage('حدود الموقع اتشالت: الأرقام رجعت على امتداد نقاط الرفع.'); }}>
-                  امسح الحدود
+            <span className="hz-label">مناطق الموقع</span>
+            <div className="hz-regions">
+              {regions.map((item, index) => (
+                <button
+                  type="button"
+                  key={item.id || index}
+                  className={`hz-region-chip${index === active ? ' is-on' : ''}`}
+                  onClick={() => onChange({ activeRegion: index })}
+                >
+                  {item.name || `منطقة ${index + 1}`}
+                  {(g.regions || [])[index] ? ` · ${fmt((g.regions || [])[index].area, 0)} م²` : ''}
                 </button>
-              )}
-              {value.boundaryName && <span className="hz-hint hz-survey-name" dir="ltr">{value.boundaryName}</span>}
+              ))}
+              <button type="button" className="hz-projects-btn" onClick={addRegion}>أضف منطقة</button>
             </div>
-            <details className="hz-survey-paste">
-              <summary>الصق نقاط الحدود</summary>
-              <textarea
-                className="hz-text"
-                rows={5}
-                dir="ltr"
-                value={boundaryText}
-                onChange={(event) => setBoundaryText(event.target.value)}
-                placeholder={'682520 805010\n682700 805010\n682700 805240\n682520 805240'}
-              />
-              <button type="button" className="hz-projects-btn" onClick={() => applyBoundary(parseBoundaryText(boundaryText), 'النقاط الملصوقة')}>اقرأ الحدود</button>
-              <span className="hz-hint">كل سطر: الإحداثي الأول وبعده الثاني، بينهم مسافة أو فاصلة. الترتيب هو ترتيب الدورة حول الموقع.</span>
-            </details>
-            {g.boundary.length > 0 && (
-              <p className="hz-hint">
-                حدود الموقع: <b>{fmt(g.boundary.length, 0)}</b> نقطة · مساحة الحدود <b>{fmt(g.boundaryArea, 0)}</b> م²
-              </p>
+
+            {region && (
+              <>
+                <div className="hz-fields hz-survey-controls">
+                  <label className="hz-field">
+                    <span className="hz-label">اسم المنطقة</span>
+                    <input className="hz-input hz-region-name" value={region.name || ''} onChange={(event) => patchRegion({ name: event.target.value })} />
+                  </label>
+                  <label className="hz-field">
+                    <span className="hz-label">منسوب التصميم (م)</span>
+                    <span className="hz-design-row">
+                      <input
+                        className="hz-input hz-region-design"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={region.design ?? ''}
+                        onChange={(event) => patchRegion({ design: event.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="hz-account-out hz-design-sign"
+                        aria-label="اقلب إشارة المنسوب"
+                        title="سالب / موجب"
+                        onClick={() => patchRegion({ design: flipSign(region.design) })}
+                      >
+                        ±
+                      </button>
+                    </span>
+                  </label>
+                </div>
+                <p className="hz-hint">لو الكيبورد مافيهوش علامة سالب، اكتب 3 وبعدين اضغط ± يبقى ‎-3.</p>
+
+                <div className="hz-survey-import">
+                  <label className="hz-file-btn">
+                    استورد حدود DXF
+                    <input
+                      type="file"
+                      onChange={(event) => {
+                        const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+                        void importBoundaryFile(picked);
+                        window.setTimeout(() => { event.target.value = ''; }, 0);
+                      }}
+                    />
+                  </label>
+                  {regionPoints.length > 0 && (
+                    <button type="button" className="hz-account-out" onClick={() => patchRegion({ points: [] })}>
+                      امسح حدود المنطقة
+                    </button>
+                  )}
+                  {regions.length > 1 && (
+                    <button
+                      type="button"
+                      className="hz-account-out"
+                      onClick={() => {
+                        const next = regions.filter((_, index) => index !== active);
+                        onChange({ regions: next, activeRegion: Math.max(0, active - 1) });
+                      }}
+                    >
+                      امسح المنطقة
+                    </button>
+                  )}
+                </div>
+
+                <div className="hz-fields">
+                  <label className="hz-field">
+                    <span className="hz-label">إحداثي ١ (شرق)</span>
+                    <input className="hz-input hz-corner-e" inputMode="decimal" dir="ltr" value={cornerE} onChange={(event) => setCornerE(event.target.value)} placeholder="682520" />
+                  </label>
+                  <label className="hz-field">
+                    <span className="hz-label">إحداثي ٢ (شمال)</span>
+                    <input className="hz-input hz-corner-n" inputMode="decimal" dir="ltr" value={cornerN} onChange={(event) => setCornerN(event.target.value)} placeholder="805010" />
+                  </label>
+                  <button
+                    type="button"
+                    className="hz-projects-btn"
+                    onClick={() => {
+                      const e = Number(cornerE);
+                      const n = Number(cornerN);
+                      if (!Number.isFinite(e) || !Number.isFinite(n)) return;
+                      patchRegion({ points: regionPoints.concat([{ e, n }]) });
+                      setCornerE('');
+                      setCornerN('');
+                    }}
+                  >
+                    أضف ركن
+                  </button>
+                </div>
+
+                <details className="hz-survey-paste">
+                  <summary>الصق نقاط الحدود</summary>
+                  <textarea
+                    className="hz-text"
+                    rows={5}
+                    dir="ltr"
+                    value={boundaryText}
+                    onChange={(event) => setBoundaryText(event.target.value)}
+                    placeholder={'682520 805010\n682700 805010\n682700 805240\n682520 805240'}
+                  />
+                  <button type="button" className="hz-projects-btn" onClick={() => applyBoundary(parseBoundaryText(boundaryText), 'النقاط الملصوقة')}>اقرأ الحدود</button>
+                  <span className="hz-hint">كل سطر: الإحداثي الأول وبعده الثاني، بينهم مسافة أو فاصلة. الترتيب هو ترتيب الدورة حول الموقع.</span>
+                </details>
+
+                {regionPoints.length > 0 && (
+                  <p className="hz-hint">
+                    حدود المنطقة: <b>{fmt(regionPoints.length, 0)}</b> نقطة · مساحة الحدود <b>{fmt(boundaryArea(regionPoints), 0)}</b> م²
+                  </p>
+                )}
+              </>
             )}
-          </div>
-          <div className="hz-survey-actions">
-            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.avgZ.toFixed(3))) })}>
-              منسوب التصميم = متوسط الرفع
-            </button>
-            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.minZ.toFixed(3))) })}>
-              أقل منسوب
-            </button>
-            <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.maxZ.toFixed(3))) })}>
-              أعلى منسوب
-            </button>
           </div>
 
           <div className="hz-grid-out hz-survey-out">
@@ -376,22 +467,26 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             <div className="hz-fields">
               <label className="hz-field">
                 <span className="hz-label">المساحة (م²)</span>
-                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refArea ?? ''} onChange={(event) => onChange({ refArea: event.target.value })} placeholder="7473.09" />
+                <input className="hz-input hz-ref-area" inputMode="decimal" dir="ltr"
+                value={(region && region.refArea) ?? ''} onChange={(event) => patchRegion({ refArea: event.target.value })} placeholder="7473.09" />
               </label>
               <label className="hz-field">
                 <span className="hz-label">الحفر (م³)</span>
-                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refCut ?? ''} onChange={(event) => onChange({ refCut: event.target.value })} placeholder="66970.10" />
+                <input className="hz-input hz-ref-cut" inputMode="decimal" dir="ltr"
+                value={(region && region.refCut) ?? ''} onChange={(event) => patchRegion({ refCut: event.target.value })} placeholder="66970.10" />
               </label>
               <label className="hz-field">
                 <span className="hz-label">الردم (م³)</span>
-                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refFill ?? ''} onChange={(event) => onChange({ refFill: event.target.value })} placeholder="0" />
+                <input className="hz-input hz-ref-fill" inputMode="decimal" dir="ltr"
+                value={(region && region.refFill) ?? ''} onChange={(event) => patchRegion({ refFill: event.target.value })} placeholder="0" />
               </label>
             </div>
             {(() => {
+              const ours = (g.regions || [])[active] || { area: g.area, cut: g.cut, fill: g.fill };
               const rows = [
-                { label: 'المساحة', ours: g.area, theirs: Number(value.refArea) },
-                { label: 'الحفر', ours: g.cut, theirs: Number(value.refCut) },
-                { label: 'الردم', ours: g.fill, theirs: Number(value.refFill) },
+                { label: 'المساحة', ours: ours.area, theirs: Number(region && region.refArea) },
+                { label: 'الحفر', ours: ours.cut, theirs: Number(region && region.refCut) },
+                { label: 'الردم', ours: ours.fill, theirs: Number(region && region.refFill) },
               ].filter((row) => Number.isFinite(row.theirs) && row.theirs !== 0);
               if (!rows.length) return <p className="hz-hint">اكتب أرقام المرجع وهنقارنها بأرقامنا ونقول الفرق في المية.</p>;
               return (
@@ -429,8 +524,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                     type="button"
                     className="hz-account-out"
                     onClick={() => {
-                      const next = (g.boundary || []).slice(0, -1);
-                      onChange({ boundary: next, boundaryName: next.length ? 'مرسومة في البرنامج' : '' });
+                      patchRegion({ points: regionPoints.slice(0, -1) });
                     }}
                   >
                     امسح آخر نقطة
@@ -481,7 +575,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                   );
                 })}
                 {boundaryEdit &&
-                  (g.boundary || []).map((point, index) => (
+                  regionPoints.map((point, index) => (
                     <circle
                       key={`corner-${index}`}
                       cx={((point.e - grid.originE) / grid.size) * plan.cellPx}
@@ -497,16 +591,20 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                       }}
                     />
                   ))}
-                {grid.boundary && grid.boundary.length >= 3 && (
-                  <polygon
-                    points={grid.boundary
-                      .map((point) => `${(((point.e - grid.originE) / grid.size) * plan.cellPx).toFixed(1)},${((grid.rows - (point.n - grid.originN) / grid.size) * plan.cellPx).toFixed(1)}`)
-                      .join(' ')}
-                    fill="none"
-                    stroke="#7a2f2f"
-                    strokeWidth={Math.max(1.4, plan.cellPx * 0.09)}
-                    strokeLinejoin="round"
-                  />
+                {regions.map((item, index) =>
+                  Array.isArray(item.points) && item.points.length >= 3 ? (
+                    <polygon
+                      key={`region-${item.id || index}`}
+                      points={item.points
+                        .map((point: any) => `${(((point.e - grid.originE) / grid.size) * plan.cellPx).toFixed(1)},${((grid.rows - (point.n - grid.originN) / grid.size) * plan.cellPx).toFixed(1)}`)
+                        .join(' ')}
+                      fill="none"
+                      stroke={index === active ? '#7a2f2f' : '#9a7b5f'}
+                      strokeWidth={Math.max(1.4, plan.cellPx * 0.09)}
+                      strokeDasharray={index === active ? undefined : '5 3'}
+                      strokeLinejoin="round"
+                    />
+                  ) : null,
                 )}
               </svg>
               <p className="hz-hint">

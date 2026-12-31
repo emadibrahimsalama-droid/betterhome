@@ -94,7 +94,24 @@ export function normalize(raw: any): any {
       // the figures from his own Civil 3D report, kept beside ours for comparison
       refArea: saved.refArea === void 0 || saved.refArea === null ? "" : String(saved.refArea),
       refCut: saved.refCut === void 0 || saved.refCut === null ? "" : String(saved.refCut),
-      refFill: saved.refFill === void 0 || saved.refFill === null ? "" : String(saved.refFill)
+      refFill: saved.refFill === void 0 || saved.refFill === null ? "" : String(saved.refFill),
+      // the site split into regions, each with its own boundary and design level
+      regions: Array.isArray(saved.regions)
+        ? saved.regions.map((region, index) => ({
+            id: String((region && region.id) || `r${index + 1}`),
+            name: String((region && region.name) || `منطقة ${index + 1}`),
+            points: Array.isArray(region && region.points)
+              ? region.points
+                  .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)))
+                  .map((point) => ({ e: Number(point.e), n: Number(point.n) }))
+              : [],
+            design: region && region.design != null ? String(region.design) : "",
+            refArea: region && region.refArea != null ? String(region.refArea) : "",
+            refCut: region && region.refCut != null ? String(region.refCut) : "",
+            refFill: region && region.refFill != null ? String(region.refFill) : "",
+          }))
+        : [],
+      activeRegion: Number.isFinite(Number(saved.activeRegion)) ? Number(saved.activeRegion) : 0
     };
   });
   return out;
@@ -213,6 +230,57 @@ export function reportModelFrom(norm, projectName, dateLabel) {
         planMeta = { size: g.size, design: g.design, cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area, bounded: g.bounded, boundaryPoints: (g.boundary || []).length, boundaryArea: g.boundaryArea, gridCut: g.gridCut, gridFill: g.gridFill };
       }
       if (g.survey) {
+        // one pair of rows per region, each at its own design level, so the
+        // report adds up the way his Civil 3D report does
+        const percentOf = (ours, theirs) => {
+          const a = Number(ours);
+          const b = Number(theirs);
+          if (!Number.isFinite(a) || !Number.isFinite(b) || b === 0) return null;
+          const percent = ((a - b) / b) * 100;
+          return `${percent >= 0 ? "+" : ""}${percent.toFixed(2)}%`;
+        };
+        if (g.regions && g.regions.length) {
+          g.regions.forEach((region) => {
+            const parts = [
+              percentOf(region.area, region.refArea) ? `\u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0628\u062F\u0644 ${fmt(Number(region.refArea), 2)} (${percentOf(region.area, region.refArea)})` : "",
+              percentOf(region.cut, region.refCut) ? `\u0627\u0644\u062D\u0641\u0631 ${fmt(region.cut, 2)} \u0628\u062F\u0644 ${fmt(Number(region.refCut), 2)} (${percentOf(region.cut, region.refCut)})` : "",
+              percentOf(region.fill, region.refFill) ? `\u0627\u0644\u0631\u062F\u0645 ${fmt(region.fill, 2)} \u0628\u062F\u0644 ${fmt(Number(region.refFill), 2)} (${percentOf(region.fill, region.refFill)})` : "",
+            ].filter(Boolean);
+            const base = `${region.name} \xB7 TIN \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(region.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0645\xB2${parts.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${parts.join(" \xB7 ")}` : ""}`;
+            if (region.cut > 0) {
+              rows.push({
+                bracket: 1,
+                item: `\u062D\u0641\u0631 \u2014 ${region.name}`,
+                desc: base,
+                qty: region.cut * (1 + (g.factor || 0) / 100),
+                unit: "\u0645\xB3",
+                price: g.price || null,
+                cost: g.price ? region.cut * (1 + (g.factor || 0) / 100) * g.price : null,
+                count: g.points.length,
+                len: null,
+                wid: null,
+                hgt: null,
+                size: null
+              });
+            }
+            if (region.fill > 0) {
+              rows.push({
+                bracket: 1,
+                item: `\u0631\u062F\u0645 \u2014 ${region.name}`,
+                desc: base,
+                qty: region.fill,
+                unit: "\u0645\xB3",
+                price: null,
+                cost: null,
+                count: null,
+                len: null,
+                wid: null,
+                hgt: null,
+                size: null
+              });
+            }
+          });
+        } else {
         const where = g.bounded
           ? `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 (${fmt((g.boundary || []).length, 0)} \u0646\u0642\u0637\u0629\u060C ${fmt(g.boundaryArea, 0)} \u0645\xB2) \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`
           : `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
@@ -265,6 +333,7 @@ export function reportModelFrom(norm, projectName, dateLabel) {
             hgt: null,
             size: null
           });
+        }
         }
       } else if (g.count) {
         rows.push({
