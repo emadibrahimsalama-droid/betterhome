@@ -16,8 +16,13 @@ create table if not exists public.reports (
     method text not null default '',
     regions text not null default '',
     total text not null default '',
+    -- the moment the session that produced the report signed in, stored as a
+    -- fact on the row rather than recomputed later
+    signed_in_at timestamptz,
     created_at timestamptz not null default now()
 );
+
+alter table public.reports add column if not exists signed_in_at timestamptz;
 
 create index if not exists reports_org_idx on public.reports (org_id, created_at desc);
 
@@ -53,6 +58,7 @@ declare
     v_uid uuid := auth.uid();
     v_org uuid := public.my_org_id();
     v_author text;
+    v_signed_in timestamptz;
     v_id uuid;
 begin
     if v_uid is null then
@@ -66,8 +72,9 @@ begin
       from auth.users u
       left join public.profiles p on p.id = u.id
      where u.id = v_uid;
-    insert into public.reports (org_id, user_id, author, kind, project_id, project_name, method, regions, total)
-    values (v_org, v_uid, coalesce(v_author, ''), coalesce(p_kind, 'pdf'), p_project_id, coalesce(p_project_name, ''), coalesce(p_method, ''), coalesce(p_regions, ''), coalesce(p_total, ''))
+    select s.signed_in_at into v_signed_in from public.active_sessions s where s.user_id = v_uid;
+    insert into public.reports (org_id, user_id, author, kind, project_id, project_name, method, regions, total, signed_in_at)
+    values (v_org, v_uid, coalesce(v_author, ''), coalesce(p_kind, 'pdf'), p_project_id, coalesce(p_project_name, ''), coalesce(p_method, ''), coalesce(p_regions, ''), coalesce(p_total, ''), v_signed_in)
     returning id into v_id;
     return v_id;
 end;
