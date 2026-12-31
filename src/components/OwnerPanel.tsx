@@ -37,6 +37,8 @@ export function OwnerPanel({
   onDeleteProject = async () => undefined,
   canDeleteAny = false,
   myEmail = '',
+  binned = [],
+  onRestoreProject = async () => undefined,
 }: {
   overview: OrgOverview;
   onClose: () => void;
@@ -45,6 +47,8 @@ export function OwnerPanel({
   onDeleteProject?: (projectId: string) => Promise<void>;
   canDeleteAny?: boolean;
   myEmail?: string;
+  binned?: Array<{ id: string; name: string; owner_email: string; days_left: number }>;
+  onRestoreProject?: (projectId: string) => Promise<void>;
 }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -327,6 +331,28 @@ export function OwnerPanel({
               </div>
             ))}
             {projects.length ? null : <span className="hz-hint">لسه مفيش مشاريع.</span>}
+          </div>
+        </div>
+
+        <div className="hz-block">
+          <span className="hz-label">سلة المحذوفات ({binned.length})</span>
+          <div className="hz-owner-table">
+            {binned.map((item) => (
+              <div className="hz-owner-row" key={item.id}>
+                <div className="hz-owner-main">
+                  <span className="hz-owner-name">{item.name}</span>
+                  <span className="hz-owner-meta" dir="auto">
+                    {item.owner_email} · باقي {item.days_left} يوم في السلة
+                  </span>
+                </div>
+                <div className="hz-owner-actions">
+                  <button type="button" className="hz-projects-btn" onClick={() => void onRestoreProject(item.id)}>
+                    رجّعه
+                  </button>
+                </div>
+              </div>
+            ))}
+            {binned.length ? null : <span className="hz-hint">السلة فاضية.</span>}
           </div>
         </div>
 

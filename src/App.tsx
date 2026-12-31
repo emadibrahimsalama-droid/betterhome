@@ -10,7 +10,7 @@ import { WarehouseView } from './components/WarehouseView';
 import { AccountMenu } from './components/AccountMenu';
 import { SurveyImport } from './components/GridSurvey';
 import { fetchMyAccess, fetchOrgOverview, type MyAccess, type OrgOverview, type OrgProject } from './data/org';
-import { deleteProject, loadProjectDoc } from './data/projects';
+import { deleteProject, listProjectBin, loadProjectDoc, restoreProject } from './data/projects';
 import type { WireDoc } from './data/doc';
 import {
     Callout, Caption, Closing, FileButton, FileCard, Group, Header, Paragraph,
@@ -360,6 +360,7 @@ export function App() {
     project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent,
   } = useTakeoffProject(EMPTY, () => totalRef.current);
   const [org, setOrg] = useState<OrgOverview | null>(null);
+  const [binned, setBinned] = useState<Array<{ id: string; name: string; owner_email: string; days_left: number }>>([]);
   const [access, setAccess] = useState<MyAccess | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [showOwner, setShowOwner] = useState(false);
@@ -621,14 +622,27 @@ export function App() {
     return <WarehouseView onClose={() => setShowStore(false)} />;
   }
   if (showOwner && org) {
+    void listProjectBin().then(setBinned).catch(() => setBinned([]));
+    // the bin is read when the owner panel opens; a delete or restore refreshes it
     return (
       <OwnerPanel
         overview={org}
         canDeleteAny={Boolean(access?.is_owner)}
         myEmail={user?.email || ''}
+        binned={binned}
+        onRestoreProject={async (projectId: string) => {
+          try {
+            await restoreProject(projectId);
+            setBinned(await listProjectBin());
+            setOrg(await fetchOrgOverview());
+          } catch (error: any) {
+            setFileMsg(String(error?.message || error));
+          }
+        }}
         onDeleteProject={async (projectId: string) => {
           try {
             await deleteProject(projectId);
+            setBinned(await listProjectBin());
             setOrg(await fetchOrgOverview());
           } catch (error: any) {
             setFileMsg(String(error?.message || error));
