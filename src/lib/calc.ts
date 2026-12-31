@@ -11,7 +11,8 @@ export const SECTIONS = [
   { id: "rebar", label: "\u062D\u062F\u064A\u062F", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u062F\u064A\u062F", unit: "\u0643\u062C\u0645" },
   { id: "concrete", label: "\u062E\u0631\u0633\u0627\u0646\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062E\u0631\u0633\u0627\u0646\u0627\u062A", unit: "\u0645\u00B3" },
   { id: "elec", label: "\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0633\u0628\u0627\u0643\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u0643\u0647\u0631\u0628\u0627\u0621 \u0648\u0627\u0644\u0633\u0628\u0627\u0643\u0629", unit: "" },
-  { id: "finishing", label: "\u062A\u0634\u0637\u064A\u0628\u0627\u062A", title: "\u062D\u0635\u0631 \u0627\u0644\u062A\u0634\u0637\u064A\u0628\u0627\u062A", unit: "" }
+  { id: "finishing", label: "\u062A\u0634\u0637\u064A\u0628\u0627\u062A", title: "\u062D\u0635\u0631 \u0627\u0644\u062A\u0634\u0637\u064A\u0628\u0627\u062A", unit: "" },
+  { id: "carp", label: "نجارة", title: "حصر أعمال النجارة", unit: "" }
 ];
 export const SECTION_IDS = SECTIONS.map((item) => item.id);
 export function sectionDef(id) {
@@ -87,6 +88,12 @@ export const CONCRETE_ELEMENTS = [
   { id: "balatat", label: "\u0628\u0644\u0627\u0637\u0627\u062A" },
   { id: "hawait", label: "\u062D\u0648\u0627\u0626\u0637" },
   { id: "salam", label: "\u0633\u0644\u0627\u0644\u0645" },
+  // piles and retaining walls are items of their own: a pile is a cylinder
+  // measured by its diameter and depth, a retaining wall by length, height and
+  // thickness. Both keep "okhra" as the fallback, so an unknown old type still
+  // reads as أخرى.
+  { id: "khawaziq", label: "خوازيق" },
+  { id: "hawait_sand", label: "حوائط ساند" },
   { id: "okhra", label: "\u0623\u062E\u0631\u0649" }
 ];
 export const FILL_TYPES = [
@@ -139,7 +146,25 @@ export function concreteElement(id) {
   return CONCRETE_ELEMENTS.find((item) => item.id === id) || CONCRETE_ELEMENTS[CONCRETE_ELEMENTS.length - 1];
 }
 export function concreteVol(line) {
+  // a pile is a cylinder, not a box: count × (π/4) × d² × depth, with the
+  // diameter typed in centimetres the way it comes off the drawing
+  if (isPile(line)) return pileVol(line);
   return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0) * (Number(line.hgt) || 0);
+}
+export function isPile(line) {
+  return concreteElement(line && line.type).id === "khawaziq";
+}
+export function pileDiaCm(line) {
+  const d = Number(line && line.dia);
+  return Number.isFinite(d) && d > 0 ? d : 0;
+}
+export function pileDepth(line) {
+  const v = Number(line && line.len);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+export function pileVol(line) {
+  const d = pileDiaCm(line) / 100;
+  return (Number(line && line.count) || 0) * Math.PI / 4 * d * d * pileDepth(line);
 }
 export function concreteBuy(line, s) {
   return concreteVol(line) * (1 + pct(s.wastage) / 100);
@@ -175,6 +200,47 @@ export function finishBuy(line, s) {
 export function finishSize(line) {
   const len = Number(line.len) || 0;
   const wid = Number(line.wid) || 0;
+  if (!len || !wid) return "";
+  return `${fmt(len)} \xD7 ${fmt(wid)} \u0645`;
+}
+
+// ---------------------------------------------------------------- carpentry
+// Doors, windows, kitchens and wardrobes. Each item has its own unit: doors by
+// the piece, windows and wardrobes by the square metre, a kitchen run by the
+// linear metre. The list is data, so another item is one line here and a
+// migration that lets the section id be stored.
+export const CARP_BANDS = [
+  { id: "door_int", label: "أبواب داخلية", unit: "count" },
+  { id: "door_ext", label: "أبواب خارجية", unit: "count" },
+  { id: "window_wood", label: "شبابيك خشب", unit: "m2" },
+  { id: "window_alum", label: "شبابيك ألومنيوم", unit: "m2" },
+  { id: "window_upvc", label: "شبابيك UPVC", unit: "m2" },
+  { id: "kitchen", label: "مطابخ", unit: "m" },
+  { id: "wardrobe", label: "دواليب حائط", unit: "m" },
+  { id: "other", label: "أخرى", unit: "count" }
+];
+export function carpBand(id) {
+  return CARP_BANDS.find((item) => item.id === id) || CARP_BANDS[CARP_BANDS.length - 1];
+}
+export function carpUnit(line) {
+  const unit = carpBand(line && line.band).unit;
+  return unit === "m2" ? "\u0645\xB2" : unit === "m" ? "\u0645.\u0637" : "\u0639\u062F\u062F";
+}
+export function carpQty(line) {
+  const unit = carpBand(line && line.band).unit;
+  const count = Number(line && line.count) || 0;
+  if (unit === "m2") return count * (Number(line.len) || 0) * (Number(line.wid) || 0);
+  if (unit === "m") return count * (Number(line.len) || 0);
+  return count;
+}
+export function carpBuy(line, s) {
+  const qty = carpQty(line);
+  return carpBand(line && line.band).unit === "count" ? qty : qty * (1 + pct(s && s.wastage) / 100);
+}
+export function carpSize(line) {
+  // a door is counted, but its leaf size belongs in the description
+  const len = Number(line && line.len) || 0;
+  const wid = Number(line && line.wid) || 0;
   if (!len || !wid) return "";
   return `${fmt(len)} \xD7 ${fmt(wid)} \u0645`;
 }
@@ -306,16 +372,20 @@ export function settingsOf(section, data) {
 }
 export function lineQty(section, line, s) {
   if (section === "rebar") return rebarBuyKg(line, s);
-  if (section === "concrete") return concreteBuy(line, s);
+  // a pile is counted and priced by the pile; its concrete volume is measured
+  // beside the count and feeds the section's cubic metres
+  if (section === "concrete") return isPile(line) ? (Number(line.count) || 0) : concreteBuy(line, s);
   if (section === "dig" || section === "fill") return digVol(line) * (1 + pct(s.factor) / 100);
   if (section === "finishing") return finishBuy(line, s);
+  if (section === "carp") return carpBuy(line, s);
   return elecBuy(line, s);
 }
 export function lineUnit(section, line) {
   if (section === "rebar") return "\u0643\u062C\u0645";
-  if (section === "concrete") return "\u0645\xB3";
+  if (section === "concrete") return isPile(line) ? "\u0639\u062F\u062F" : "\u0645\xB3";
   if (section === "dig" || section === "fill") return "\u0645\xB3";
   if (section === "finishing") return finishBand(line.band).unit === "m2" ? "\u0645\xB2" : "\u0639\u062F\u062F";
+  if (section === "carp") return carpUnit(line);
   return elecBand(line.band).unit === "m" ? "\u0645.\u0637" : "\u0639\u062F\u062F";
 }
 export function lineDigits(section, line) {
@@ -326,6 +396,14 @@ export function lineDigits(section, line) {
 // labour rate per unit on the line itself (مصنعية), so material and labour are
 // kept apart for the row, the PDF and the sheet, and only added up in the total.
 export function lineMaterialCost(section, line, s) {
+  if (section === "concrete" && isPile(line)) {
+    // the pile's own price is per pile; with no price of its own its concrete is
+    // priced at the section's cubic-metre rate like the rest of the pour
+    const own = priceNum(line.price);
+    if (own) return (Number(line.count) || 0) * own;
+    const volume = concreteBuy(line, s);
+    return s.price ? volume * s.price : null;
+  }
   const qty = lineQty(section, line, s);
   if (section === "rebar") return s.price ? qty / 1e3 * s.price : null;
   if (section === "concrete" || section === "dig" || section === "fill") {
@@ -336,13 +414,18 @@ export function lineMaterialCost(section, line, s) {
   return price ? qty * price : null;
 }
 export function lineLaborRate(section, line) {
-  if (section !== "finishing") return 0;
+  // a finishing line carries its own مصنعية per unit; a concrete line may carry
+  // its own per cubic metre, which then replaces the section rate for that line
+  if (section !== "finishing" && section !== "concrete" && section !== "carp") return 0;
   const rate = Number(line && line.labor);
   return Number.isFinite(rate) && rate > 0 ? rate : 0;
 }
 export function lineLaborCost(section, line, s) {
   const rate = lineLaborRate(section, line);
   if (!rate) return null;
+  // concrete labour is on the poured volume, without wastage, the same rule the
+  // section-level rate follows; a pile's own rate is per pile
+  if (section === "concrete") return isPile(line) ? (Number(line.count) || 0) * rate : concreteVol(line) * rate;
   return lineQty(section, line, s) * rate;
 }
 export function lineCost(section, line, s) {
@@ -359,12 +442,13 @@ export function bracketTotals(section, bracket, s) {
   let ownQty = 0;
   let ownCost = 0;
   lines.forEach((line) => {
-    qty += lineQty(section, line, s);
+    qty += section === "concrete" ? concreteBuy(line, s) : lineQty(section, line, s);
     if (section === "concrete") {
       const own = priceNum(line.price);
       if (own) {
-        ownQty += lineQty(section, line, s);
-        ownCost += lineQty(section, line, s) * own;
+        const volume = concreteBuy(line, s);
+        ownQty += volume;
+        ownCost += isPile(line) ? (Number(line.count) || 0) * own : volume * own;
       }
       return;
     }
@@ -377,11 +461,19 @@ export function bracketTotals(section, bracket, s) {
   if (section === "concrete") {
     const rest = Math.max(qty - ownQty, 0);
     let cutQty = 0;
+    let ownLaborQty = 0;
+    let ownLaborCost = 0;
     lines.forEach((line) => {
-      cutQty += concreteVol(line);
+      const cut = concreteVol(line);
+      cutQty += cut;
+      const rate = lineLaborRate("concrete", line);
+      if (rate) {
+        ownLaborQty += cut;
+        ownLaborCost += lineLaborCost("concrete", line, s);
+      }
     });
-    cost = ownCost + (s.price ? rest * s.price : 0) + (s.labor ? cutQty * s.labor : 0);
-    priced = s.price || s.labor ? lines.length : lines.filter((line) => priceNum(line.price)).length;
+    cost = ownCost + (s.price ? rest * s.price : 0) + (s.labor ? Math.max(cutQty - ownLaborQty, 0) * s.labor : 0) + ownLaborCost;
+    priced = s.price || s.labor ? lines.length : lines.filter((line) => priceNum(line.price) || lineLaborRate("concrete", line)).length;
   }
   if (section !== "concrete" && (s.labor || s.laborCount)) {
     let qtyN = 0;
@@ -393,6 +485,9 @@ export function bracketTotals(section, bracket, s) {
         if (isInterlock(line)) qtyN += interlockArea(line);
         else if (finishBand(line.band).unit === "m2") qtyN += finishQty(line);
         else cntN += finishQty(line);
+      } else if (section === "carp") {
+        if (carpBand(line.band).unit === "count") cntN += carpQty(line);
+        else qtyN += carpQty(line);
       } else if (elecBand(line.band).unit === "m") qtyN += elecQty(line);
       else cntN += elecQty(line);
     });
@@ -658,8 +753,11 @@ export function gridSummary(data) {
     typedQty: false,
     ownQty: 0,
     ownCost: 0,
+    ownLaborQty: 0,
+    ownLaborCost: 0,
     unitPrice: g.buy > 0 ? g.total / g.buy : 0,
     labor: g.labor,
+    laborCount: 0,
     laborQty: g.buy,
     laborCost: g.laborCost
   };
@@ -690,6 +788,12 @@ export function sectionSummary(section, data) {
     typedQty: false,
     ownQty: 0,
     ownCost: 0,
+    ownLaborQty: 0,
+    ownLaborCost: 0,
+    labor: 0,
+    laborCount: 0,
+    laborQty: 0,
+    laborCost: 0,
     unitPrice: 0
   };
   brackets.forEach((bracket) => {
@@ -724,6 +828,17 @@ export function sectionSummary(section, data) {
         } else {
           sum.count += finishQty(line);
         }
+      } else if (section === "carp") {
+        const unit = carpBand(line.band).unit;
+        if (unit === "m2") {
+          sum.areaCut += carpQty(line);
+          sum.areaBuy += carpBuy(line, s);
+        } else if (unit === "m") {
+          sum.metresCut += carpQty(line);
+          sum.metresBuy += carpBuy(line, s);
+        } else {
+          sum.count += carpQty(line);
+        }
       } else if (elecBand(line.band).unit === "m") {
         sum.metresCut += elecQty(line);
         sum.metresBuy += elecBuy(line, s);
@@ -737,15 +852,25 @@ export function sectionSummary(section, data) {
     const unit = s.price;
     let ownQty = 0;
     let ownCost = 0;
-    let ownLines = 0;
+    let ownLaborQty = 0;
+    let ownLaborCost = 0;
+    let pricedLines = 0;
     brackets.forEach((bracket) => {
       (bracket && bracket.lines || []).forEach((line) => {
         const own = priceNum(line.price);
-        if (!own) return;
+        const rate = lineLaborRate("concrete", line);
+        if (!own && !rate) return;
+        pricedLines += 1;
         const volume = concreteBuy(line, s);
-        ownQty += volume;
-        ownCost += volume * own;
-        ownLines += 1;
+        if (own) {
+          ownQty += volume;
+          ownCost += isPile(line) ? (Number(line.count) || 0) * own : volume * own;
+        }
+        if (rate) {
+          const cut = concreteVol(line);
+          ownLaborQty += cut;
+          ownLaborCost += lineLaborCost("concrete", line, s);
+        }
       });
     });
     const typed = parseNum(data && data.totalQty || 0) || 0;
@@ -756,13 +881,16 @@ export function sectionSummary(section, data) {
     sum.ownQty = ownQty;
     sum.ownCost = ownCost;
     const labor2 = s.labor || 0;
-    const laborQty = typed > 0 ? qty : sum.cut;
+    // the section rate covers the poured volume that has no rate of its own
+    const laborQty = Math.max((typed > 0 ? qty : sum.cut) - ownLaborQty, 0);
     sum.labor = labor2;
     sum.laborQty = laborQty;
-    sum.laborCost = labor2 * laborQty;
+    sum.ownLaborQty = ownLaborQty;
+    sum.ownLaborCost = ownLaborCost;
+    sum.laborCost = labor2 * laborQty + ownLaborCost;
     sum.cost = ownCost + (unit ? rest * unit : 0) + sum.laborCost;
     sum.unitPrice = qty > 0 ? sum.cost / qty : unit + labor2;
-    sum.priced = unit || labor2 ? sum.lines : ownLines;
+    sum.priced = unit || labor2 ? sum.lines : pricedLines;
   }
   if (section !== "concrete") {
     const laborN = s.labor || 0;
@@ -770,6 +898,7 @@ export function sectionSummary(section, data) {
     let laborQtyN = 0;
     if (section === "rebar") laborQtyN = sum.tons;
     else if (section === "finishing") laborQtyN = sum.areaCut;
+    else if (section === "carp") laborQtyN = sum.areaCut + sum.metresCut;
     else if (section === "dig" || section === "fill") laborQtyN = sum.buy;
     else laborQtyN = sum.metresCut;
     sum.labor = laborN;
@@ -802,6 +931,19 @@ export function sectionHeadline(section, sum) {
     if (sum.count > 0) parts2.push({ t: "\xB7" }, { t: fmt(sum.count, 0), ltr: true }, { t: "\u0639\u062F\u062F" });
     return parts2;
   }
+  if (section === "carp") {
+    const head = [];
+    if (sum.areaBuy > 0) head.push({ t: fmt(sum.areaBuy), ltr: true }, { t: "\u0645\xB2" });
+    if (sum.metresBuy > 0) {
+      if (head.length) head.push({ t: "\xB7" });
+      head.push({ t: fmt(sum.metresBuy), ltr: true }, { t: "\u0645.\u0637" });
+    }
+    if (sum.count > 0) {
+      if (head.length) head.push({ t: "\xB7" });
+      head.push({ t: fmt(sum.count, 0), ltr: true }, { t: "\u0639\u062F\u062F" });
+    }
+    return head.length ? head : [{ t: fmt(0), ltr: true }, { t: "\u0639\u062F\u062F" }];
+  }
   const parts = [{ t: fmt(sum.metresBuy), ltr: true }, { t: "\u0645.\u0637" }];
   if (sum.count > 0) parts.push({ t: "\xB7" }, { t: fmt(sum.count, 0), ltr: true }, { t: "\u0639\u062F\u062F" });
   return parts;
@@ -815,6 +957,7 @@ export function groupKey(section, line) {
   if (section === "dig") return "dig";
   if (section === "fill") return fillType(line.type).id;
   if (section === "finishing") return finishBand(line.band).id;
+  if (section === "carp") return carpBand(line.band).id;
   return elecBand(line.band).id;
 }
 export function groupLabel(section, line) {
@@ -823,6 +966,7 @@ export function groupLabel(section, line) {
   if (section === "dig") return "\u062D\u0641\u0631";
   if (section === "fill") return fillType(line.type).label;
   if (section === "finishing") return finishBand(line.band).label;
+  if (section === "carp") return carpBand(line.band).label;
   return elecBand(line.band).label;
 }
 export function groupOrder(section, key) {
@@ -831,6 +975,7 @@ export function groupOrder(section, key) {
   if (section === "dig") return 0;
   if (section === "fill") return FILL_TYPES.findIndex((item) => item.id === key);
   if (section === "finishing") return FINISH_BANDS.findIndex((item) => item.id === key);
+  if (section === "carp") return CARP_BANDS.findIndex((item) => item.id === key);
   return ELEC_BANDS.findIndex((item) => item.id === key);
 }
 export function groupLine(section, line, s, cost) {
@@ -840,6 +985,14 @@ export function groupLine(section, line, s, cost) {
     parts.push({ t: "=" });
     parts.push({ t: fmt(rebarCutKg(line)), ltr: true });
     parts.push({ t: "\u0643\u062C\u0645" });
+  } else if (section === "concrete" && isPile(line)) {
+    parts.push({
+      t: `${Number(line.count) || 0} \xD7 \u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645 \xD7 ${fmt(pileDepth(line))} \u0645`,
+      ltr: true
+    });
+    parts.push({ t: "=" });
+    parts.push({ t: fmt(concreteBuy(line, s)), ltr: true });
+    parts.push({ t: "\u0645\xB3" });
   } else if (section === "concrete" || section === "dig" || section === "fill") {
     parts.push({
       t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
@@ -865,6 +1018,23 @@ export function groupLine(section, line, s, cost) {
     } else {
       parts.push({ t: `${Number(line.count) || 0} \u0639\u062F\u062F`, ltr: true });
       const size = finishSize(line);
+      if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+    }
+  } else if (section === "carp") {
+    const unit = carpBand(line.band).unit;
+    if (unit === "m2") {
+      parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`, ltr: true });
+      parts.push({ t: "=" });
+      parts.push({ t: fmt(carpBuy(line, s)), ltr: true });
+      parts.push({ t: "\u0645\xB2" });
+    } else if (unit === "m") {
+      parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+      parts.push({ t: "=" });
+      parts.push({ t: fmt(carpBuy(line, s)), ltr: true });
+      parts.push({ t: "\u0645.\u0637" });
+    } else {
+      parts.push({ t: `${Number(line.count) || 0} \u0639\u062F\u062F`, ltr: true });
+      const size = carpSize(line);
       if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
     }
   } else if (elecBand(line.band).unit === "m") {
@@ -956,6 +1126,11 @@ export function sectionNotes(section, sum) {
         `\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \xD7 ${fmt(sum.laborQty)} \u0645\xB3 \u0645\u0635\u0628\u0648\u0628\u0629 (\u0645\u0646 \u063A\u064A\u0631 \u0647\u0627\u0644\u0643) = ${fmt(sum.laborCost)} \u062C.\u0645\u060C \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0643\u0644\u064A\u0629.`
       );
     }
+    if (sum.ownLaborCost > 0) {
+      notes.push(
+        `\u0645\u0635\u0646\u0639\u064A\u0629 \u0633\u0637\u0631 \u0639\u0644\u0649 ${fmt(sum.ownLaborQty)} \u0645\xB3 = ${fmt(sum.ownLaborCost)} \u062C.\u0645\u060C \u0648\u0627\u0644\u0628\u0627\u0642\u064A \u0628\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u0642\u0633\u0645.`
+      );
+    }
     if (sum.typedQty && sum.totalQty > 0) {
       notes.push(
         sum.lines > 0
@@ -992,6 +1167,19 @@ export function sectionNotes(section, sum) {
     if (sum.labor > 0) {
       const lu = section === "finishing" ? "\u0645\xB2" : "\u0645.\u0637";
       notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \u0644\u0644\u0648\u062D\u062F\u0629 \xD7 ${fmt(sum.laborQty)} ${lu} = ${fmt(sum.labor * sum.laborQty)} \u062C.\u0645.`);
+    }
+    if (sum.laborCount > 0 && sum.count > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.laborCount, 2)} \u062C.\u0645 \u0644\u0644\u0639\u062F\u062F \xD7 ${fmt(sum.count, 0)} = ${fmt(sum.laborCount * sum.count)} \u062C.\u0645.`);
+    }
+  } else if (section === "carp") {
+    if (waste > 0) {
+      notes.push(`\u0647\u0627\u0644\u0643 ${fmt(waste, 0)}% \u0639\u0644\u0649 \u0627\u0644\u0634\u0628\u0627\u0628\u064A\u0643 \u0648\u0627\u0644\u062F\u0648\u0627\u0644\u064A\u0628 \u0648\u0627\u0644\u0645\u0637\u0627\u0628\u062E \u0628\u0633\u060C \u0645\u0634 \u0639\u0644\u0649 \u0627\u0644\u0623\u0628\u0648\u0627\u0628.`);
+    }
+    if (sum.areaBuy > 0) notes.push(`\u0627\u0644\u0634\u0628\u0627\u0628\u064A\u0643: ${fmt(sum.areaBuy)} \u0645\xB2.`);
+    if (sum.metresBuy > 0) notes.push(`\u0627\u0644\u0645\u0637\u0627\u0628\u062E \u0648\u0627\u0644\u062F\u0648\u0627\u0644\u064A\u0628: ${fmt(sum.metresBuy)} \u0645.\u0637.`);
+    if (sum.count > 0) notes.push(`\u0627\u0644\u0623\u0628\u0648\u0627\u0628 \u0648\u0627\u0644\u0642\u0637\u0639: ${fmt(sum.count, 0)} \u0639\u062F\u062F.`);
+    if (sum.labor > 0) {
+      notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.labor, 2)} \u062C.\u0645 \u0644\u0644\u0648\u062D\u062F\u0629 \xD7 ${fmt(sum.laborQty)} = ${fmt(sum.labor * sum.laborQty)} \u062C.\u0645\u060C \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062A\u0643\u0644\u0641\u0629.`);
     }
     if (sum.laborCount > 0 && sum.count > 0) {
       notes.push(`\u0645\u0635\u0646\u0639\u064A\u0629 ${fmt(sum.laborCount, 2)} \u062C.\u0645 \u0644\u0644\u0639\u062F\u062F \xD7 ${fmt(sum.count, 0)} = ${fmt(sum.laborCount * sum.count)} \u062C.\u0645.`);

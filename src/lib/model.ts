@@ -8,6 +8,8 @@ import {
   SECTIONS,
   SECTION_IDS,
   bracketTotals,
+  carpBand,
+  carpSize,
   concreteElement,
   elecBand,
   fillType,
@@ -15,6 +17,11 @@ import {
   finishSize,
   fmt,
   grandTotal,
+  isPile,
+  pileDiaCm,
+  pileDepth,
+  pileVol,
+  lineLaborRate,
   lineCost,
   lineQty,
   lineUnit,
@@ -148,13 +155,37 @@ export function lineTitle(section, line) {
   if (section === "dig") return "\u062D\u0641\u0631";
   if (section === "fill") return fillType(line.type).label;
   if (section === "finishing") return isInterlock(line) ? `إنترلوك ${interlockThickLabel(line)}` : finishBand(line.band).label;
+  if (section === "carp") return carpBand(line.band).label;
   return elecBand(line.band).label;
 }
 export function lineDetail(section, line) {
   const parts = [];
   if (section === "rebar") {
     parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
-  } else if (section === "concrete" || section === "dig" || section === "fill") {
+  } else if (section === "concrete" && isPile(line)) {
+    // the pile reads as itself: count, diameter, depth, and the cylinder volume
+    // that comes out of them, so the reader can check the arithmetic
+    parts.push({ t: `${Number(line.count) || 0} \xD7 \u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645 \xD7 ${fmt(pileDepth(line))} \u0645 \u0639\u0645\u0642`, ltr: true });
+    parts.push({ t: "\xB7" });
+    parts.push({ t: `${fmt(pileVol(line))} \u0645\xB3 \u0623\u0633\u0637\u0648\u0627\u0646\u0629`, ltr: false });
+    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(line.price) + " \u062C.\u0645" });
+    if (lineLaborRate("concrete", line)) parts.push({ t: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(line.labor) + " \u062C.\u0645" });
+  } else if (section === "concrete" && concreteElement(line.type).id === "hawait_sand") {
+    // the retaining wall is length, height and thickness, named in that order
+    parts.push({
+      t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.hgt)} \xD7 ${fmt(line.wid)} \u0645 (\u0637\u0648\u0644 \xD7 \u0627\u0631\u062A\u0641\u0627\u0639 \xD7 \u0633\u0645\u0643)`,
+      ltr: true
+    });
+    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0628\u0646\u062F " + fmt(line.price) + " \u062C.\u0645/\u0645\xB3" });
+    if (lineLaborRate("concrete", line)) parts.push({ t: "\u0645\u0635\u0646\u0639\u064A\u0629 " + fmt(line.labor) + " \u062C.\u0645/\u0645\xB3" });
+  } else if (section === "concrete") {
+    parts.push({
+      t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
+      ltr: true
+    });
+    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0628\u0646\u062F " + fmt(line.price) + " \u062C.\u0645/\u0645\xB3" });
+    if (lineLaborRate("concrete", line)) parts.push({ t: "\u0645\u0635\u0646\u0639\u064A\u0629 " + fmt(line.labor) + " \u062C.\u0645/\u0645\xB3" });
+  } else if (section === "dig" || section === "fill") {
     parts.push({
       t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \xD7 ${fmt(line.hgt)} \u0645`,
       ltr: true
@@ -188,6 +219,20 @@ export function lineDetail(section, line) {
       const size = finishSize(line);
       if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
     }
+  } else if (section === "carp") {
+    const unit = carpBand(line.band).unit;
+    if (unit === "count") {
+      parts.push({ t: `${Number(line.count) || 0}`, ltr: true });
+      parts.push({ t: "\u0639\u062F\u062F" });
+      const size = carpSize(line);
+      if (size) parts.push({ t: `\u0645\u0642\u0627\u0633 ${size}` });
+    } else if (unit === "m2") {
+      parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`, ltr: true });
+    } else {
+      parts.push({ t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
+    }
+    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629 " + fmt(line.price) + " \u062C.\u0645" });
+    if (lineLaborRate("carp", line)) parts.push({ t: "\u0645\u0635\u0646\u0639\u064A\u0629 " + fmt(line.labor) + " \u062C.\u0645" });
   } else if (elecBand(line.band).unit === "m") {
     const runs = Number(line.count) > 0 ? Number(line.count) : 1;
     parts.push({ t: `${runs} \xD7 ${fmt(line.len)} \u0645`, ltr: true });
@@ -208,6 +253,17 @@ export function rowDims(sectionId: string, line: any) {
       wid: null,
       hgt: null,
       size: Number(line.dia) || null
+    };
+  }
+  if (sectionId === "concrete" && isPile(line)) {
+    // a pile has no width or height: the depth sits in the length column and
+    // the diameter in the size column, so the sheet still reads as one row
+    return {
+      count: Number(line.count) || 0,
+      len: pileDepth(line) || null,
+      wid: null,
+      hgt: null,
+      size: pileDiaCm(line) ? `\u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645` : null
     };
   }
   if (sectionId === "concrete" || sectionId === "dig" || sectionId === "fill") {
@@ -239,6 +295,28 @@ export function rowDims(sectionId: string, line: any) {
       hgt: null,
       size: null
     };
+  }
+  if (sectionId === "carp") {
+    const unit = carpBand(line.band).unit;
+    if (unit === "count") {
+      return {
+        count: Number(line.count) || 0,
+        len: Number(line.len) || null,
+        wid: Number(line.wid) || null,
+        hgt: null,
+        size: carpSize(line) || null
+      };
+    }
+    if (unit === "m2") {
+      return {
+        count: Number(line.count) || 0,
+        len: Number(line.len) || null,
+        wid: Number(line.wid) || null,
+        hgt: null,
+        size: null
+      };
+    }
+    return { count: Number(line.count) || 0, len: Number(line.len) || null, wid: null, hgt: null, size: null };
   }
   const metre = elecBand(line.band).unit === "m";
   return {
