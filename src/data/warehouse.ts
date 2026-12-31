@@ -75,8 +75,10 @@ export interface ReportEditRequest {
   wanted: string | null;
   status: 'pending' | 'approved' | 'rejected';
   created_by_email: string | null;
+  created_by_name: string | null;
   created_at: string;
   decided_by_email: string | null;
+  decided_by_name: string | null;
   decided_at: string | null;
   decision_note: string | null;
 }
@@ -348,12 +350,10 @@ async function reportPermits(ids: string[], movements: any[]): Promise<DailyRepo
   return out;
 }
 
+// The log comes back through the function so each row carries the name of the
+// man who asked and the name of the owner who decided, beside the addresses.
 export async function loadReportEditRequests(): Promise<ReportEditRequest[]> {
-  const { data, error } = await client()
-    .from('warehouse_report_requests')
-    .select('id, on_date, reason, wanted, status, created_by_email, created_at, decided_by_email, decided_at, decision_note')
-    .order('created_at', { ascending: false })
-    .limit(100);
+  const { data, error } = await client().rpc('warehouse_report_requests', { p_limit: 100 });
   if (error) throw error;
   return (data || []) as ReportEditRequest[];
 }

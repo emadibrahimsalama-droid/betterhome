@@ -697,9 +697,9 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                         <span className="hz-wh-move-item">{dayText(row.on_date)}</span>
                       </div>
                       <div className="hz-wh-move-meta">
-                        <span>اللي طلبه: {row.created_by_email || '—'}</span>
+                        <span>اللي طلبه: {row.created_by_name || row.created_by_email || '—'}</span>
                         <span>{timeText(row.created_at)}</span>
-                        {row.decided_at && <span>اتحسم: {timeText(row.decided_at)} · {row.decided_by_email || '—'}</span>}
+                        {row.decided_at && <span>اتحسم: {timeText(row.decided_at)} · {row.decided_by_name || row.decided_by_email || '—'}</span>}
                       </div>
                       <p className="hz-wh-move-note">السبب: {row.reason}</p>
                       {row.wanted && <p className="hz-wh-move-note">المطلوب: {row.wanted}</p>}
