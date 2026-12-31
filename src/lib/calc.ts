@@ -2,7 +2,7 @@
 // electrical/plumbing and finishing. Recovered from the shipped build and
 // verified statement-for-statement against it.
 
-import { computeGrid, surveyBounds, tinVolume, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
+import { computeGrid, surveyBounds, tinVolume, tinVolumeFromFaces, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
 
 export const SECTIONS = [
   { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
@@ -341,7 +341,13 @@ export function gridCalc(data) {
   // the takeoff follows Civil 3D: the TIN over the shots, clipped to the plot
   // boundary, against the design plane. The cell grid stays as the drawing and
   // as the approximate cross-check.
-  const tin = survey.length >= 3 && Number.isFinite(design) ? tinVolume(survey, design, boundary) : null;
+  const faces = Array.isArray(d.surfaceFaces) ? (d.surfaceFaces as number[][]) : [];
+  const tin =
+    survey.length >= 3 && Number.isFinite(design)
+      ? faces.length
+        ? tinVolumeFromFaces(survey, faces, design, boundary)
+        : tinVolume(survey, design, boundary)
+      : null;
   const computed = survey.length >= 3 && Number.isFinite(design) ? computeGrid(survey, size, design, boundary) : null;
 
   if (computed) {

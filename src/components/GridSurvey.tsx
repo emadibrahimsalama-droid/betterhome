@@ -2,9 +2,9 @@
 // level, and see the cut and fill of every cell. The plan carries the numbers so
 // the site can be checked against the paper before anything is priced.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { gridCalc, fmt } from '../lib/calc';
-import { parseSdr, parseDxfBoundary, parseBoundaryText, boundaryArea } from '../lib/survey';
+import { parseSdr, parseDxfBoundary, parseBoundaryText, parseLandXml, boundaryArea } from '../lib/survey';
 
 const SIZES = ['1', '2', '5', '10', '20'];
 
@@ -22,6 +22,8 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   const [message, setMessage] = useState('');
   const [pasted, setPasted] = useState('');
   const [boundaryText, setBoundaryText] = useState('');
+  const [boundaryEdit, setBoundaryEdit] = useState(false);
+  const dragIndex = useRef<number | null>(null);
   const g = gridCalc(value);
   const grid = g.grid;
 
@@ -133,6 +135,65 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     }
   }
 
+  // A point on the plan maps straight back to a coordinate: the grid already
+  // knows its origin, its size and how many pixels a cell gets.
+  function planPoint(event: React.PointerEvent<SVGSVGElement | SVGCircleElement>) {
+    const target = event.currentTarget as any;
+    const svg: SVGSVGElement = target.ownerSVGElement || target;
+    const rect = svg.getBoundingClientRect();
+    if (!grid || !plan) return null;
+    const x = ((event.clientX - rect.left) / rect.width) * plan.width;
+    const y = ((event.clientY - rect.top) / rect.height) * plan.height;
+    const e = grid.originE + (x / plan.cellPx) * grid.size;
+    const n = grid.originN + (grid.rows - y / plan.cellPx) * grid.size;
+    return { e: Math.round(e * 100) / 100, n: Math.round(n * 100) / 100 };
+  }
+
+  function addCorner(event: React.PointerEvent<SVGSVGElement>) {
+    if (!boundaryEdit) return;
+    const point = planPoint(event);
+    if (!point) return;
+    onChange({ boundary: [...(g.boundary || []), point], boundaryName: 'مرسومة في البرنامج' });
+  }
+
+  function moveCorner(event: React.PointerEvent<SVGSVGElement>) {
+    if (dragIndex.current === null) return;
+    const point = planPoint(event);
+    if (!point) return;
+    const next = (g.boundary || []).slice();
+    next[dragIndex.current] = point;
+    onChange({ boundary: next, boundaryName: 'مرسومة في البرنامج' });
+  }
+
+  async function importSurfaceFile(file: File | null) {
+    if (!file) return;
+    try {
+      const text = await readText(file);
+      const surface = parseLandXml(text, g.points && g.points.length ? g.points : undefined);
+      if (!surface) {
+        setMessage('الملف ده مش LandXML فيه سطح TIN. من Civil 3D: اختار السطح، وبعدين Output ← Export LandXML.');
+        return;
+      }
+      onChange({
+        survey: surface.points,
+        surveyName: file.name || 'LandXML',
+        surfaceFaces: surface.faces,
+        surfaceName: surface.name,
+        boundary: surface.boundary,
+        boundaryName: surface.boundary.length ? `${surface.name} (LandXML)` : '',
+        surveyControl: [],
+      });
+      setMessage(
+        `سطح «${surface.name}»: ${fmt(surface.points.length, 0)} نقطة و${fmt(surface.faces.length, 0)} مثلث` +
+          `${surface.boundary.length ? ` · حدود الموقع ${fmt(surface.boundary.length, 0)} نقطة` : ' · الملف مافيهوش حدود، فالحساب على امتداد السطح'}` +
+          `. الإحداثيات اتقرأت ${surface.order === 'NEZ' ? 'شمال ثم شرق' : 'شرق ثم شمال'}.`,
+      );
+    } catch (error) {
+      console.error('[SDR] landxml read failed', error);
+      setMessage('مش قادر أقرا ملف الـ LandXML ده. جرّب تصدّره من Civil 3D تاني.');
+    }
+  }
+
   return (
     <div className="hz-survey">
       <span className="hz-label">الرفع المساحي (SDR)</span>
@@ -146,6 +207,17 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
               void importFile(picked);
               // clearing the value lets the same file be picked again; the File
               // object above is already held, so the read is not affected
+              window.setTimeout(() => { event.target.value = ''; }, 0);
+            }}
+          />
+        </label>
+        <label className="hz-file-btn">
+          استورد LandXML
+          <input
+            type="file"
+            onChange={(event) => {
+              const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+              void importSurfaceFile(picked);
               window.setTimeout(() => { event.target.value = ''; }, 0);
             }}
           />
@@ -184,6 +256,9 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             <span>المتوسط <b>{fmt(g.bounds.avgZ, 3)}</b> م</span>
             {(value.surveyControl || []).length > 0 && (
               <span>نقاط تحكم بدون منسوب <b>{fmt((value.surveyControl || []).length, 0)}</b></span>
+            )}
+            {(value.surfaceFaces || []).length > 0 && (
+              <span>مثلثات السطح <b>{fmt((value.surfaceFaces || []).length, 0)}</b></span>
             )}
           </div>
           {(value.surveyControl || []).length > 0 && (
@@ -296,6 +371,48 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             </p>
           )}
 
+          <details className="hz-survey-ref">
+            <summary>أرقام المرجع من Civil 3D (اختياري)</summary>
+            <div className="hz-fields">
+              <label className="hz-field">
+                <span className="hz-label">المساحة (م²)</span>
+                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refArea ?? ''} onChange={(event) => onChange({ refArea: event.target.value })} placeholder="7473.09" />
+              </label>
+              <label className="hz-field">
+                <span className="hz-label">الحفر (م³)</span>
+                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refCut ?? ''} onChange={(event) => onChange({ refCut: event.target.value })} placeholder="66970.10" />
+              </label>
+              <label className="hz-field">
+                <span className="hz-label">الردم (م³)</span>
+                <input className="hz-input" inputMode="decimal" dir="ltr" value={value.refFill ?? ''} onChange={(event) => onChange({ refFill: event.target.value })} placeholder="0" />
+              </label>
+            </div>
+            {(() => {
+              const rows = [
+                { label: 'المساحة', ours: g.area, theirs: Number(value.refArea) },
+                { label: 'الحفر', ours: g.cut, theirs: Number(value.refCut) },
+                { label: 'الردم', ours: g.fill, theirs: Number(value.refFill) },
+              ].filter((row) => Number.isFinite(row.theirs) && row.theirs !== 0);
+              if (!rows.length) return <p className="hz-hint">اكتب أرقام المرجع وهنقارنها بأرقامنا ونقول الفرق في المية.</p>;
+              return (
+                <div className="hz-survey-out">
+                  {rows.map((row) => {
+                    const percent = ((row.ours - row.theirs) / row.theirs) * 100;
+                    const near = Math.abs(percent) <= 1;
+                    return (
+                      <span key={row.label}>
+                        {row.label}: عندنا <b>{fmt(row.ours, 2)}</b> · المرجع <b dir="ltr">{fmt(row.theirs, 2)}</b> · الفرق{' '}
+                        <b dir="ltr" style={{ color: near ? '#0f6b5f' : '#a33b3b' }}>
+                          {percent >= 0 ? '+' : ''}{percent.toFixed(2)}%
+                        </b>
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </details>
+
           <p className="hz-hint">
             تقدير بالشبكة (تقريبي للمراجعة): الخلايا <b>{fmt(g.cells, 0)}</b> من <b>{fmt(g.cells + g.cellsOutside, 0)}</b> ·
             المساحة <b>{fmt(g.gridArea, 0)}</b> م² · حفر <b>{fmt(g.gridCut, 2)}</b> م³ · ردم <b>{fmt(g.gridFill, 2)}</b> م³.
@@ -303,13 +420,35 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
 
           {grid && plan && (
             <div className="hz-plan-wrap">
+              <div className="hz-survey-actions">
+                <button type="button" className="hz-projects-btn" onClick={() => setBoundaryEdit((open) => !open)}>
+                  {boundaryEdit ? 'خلصت الرسم' : 'ارسم حدود الموقع'}
+                </button>
+                {boundaryEdit && (
+                  <button
+                    type="button"
+                    className="hz-account-out"
+                    onClick={() => {
+                      const next = (g.boundary || []).slice(0, -1);
+                      onChange({ boundary: next, boundaryName: next.length ? 'مرسومة في البرنامج' : '' });
+                    }}
+                  >
+                    امسح آخر نقطة
+                  </button>
+                )}
+                {boundaryEdit && <span className="hz-hint">دوس على الرسم يضيف ركن، واسحب أي ركن يتحرك.</span>}
+              </div>
               <svg
-                className="hz-plan"
+                className={`hz-plan${boundaryEdit ? ' is-editing' : ''}`}
                 viewBox={`0 0 ${plan.width} ${plan.height}`}
                 width={plan.width}
                 height={plan.height}
                 role="img"
                 aria-label="مخطط الشبكة بالحفر والردم"
+                onPointerDown={addCorner}
+                onPointerMove={moveCorner}
+                onPointerUp={() => { dragIndex.current = null; }}
+                onPointerLeave={() => { dragIndex.current = null; }}
               >
                 {grid.cells.map((cell) => {
                   const x = cell.i * plan.cellPx;
@@ -341,6 +480,23 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                     </g>
                   );
                 })}
+                {boundaryEdit &&
+                  (g.boundary || []).map((point, index) => (
+                    <circle
+                      key={`corner-${index}`}
+                      cx={((point.e - grid.originE) / grid.size) * plan.cellPx}
+                      cy={(grid.rows - (point.n - grid.originN) / grid.size) * plan.cellPx}
+                      r={Math.max(6, plan.cellPx * 0.35)}
+                      fill="#7a2f2f"
+                      stroke="#fffdf9"
+                      strokeWidth={2}
+                      style={{ cursor: 'grab' }}
+                      onPointerDown={(event) => {
+                        event.stopPropagation();
+                        dragIndex.current = index;
+                      }}
+                    />
+                  ))}
                 {grid.boundary && grid.boundary.length >= 3 && (
                   <polygon
                     points={grid.boundary

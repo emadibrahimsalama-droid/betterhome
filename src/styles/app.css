@@ -1151,3 +1151,8 @@ body {
   padding: 0;
 }
 .hz-survey-boundary { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* drawing the plot boundary straight on the plan */
+.hz-plan.is-editing { touch-action: none; cursor: crosshair; }
+.hz-survey-ref { margin-top: 12px; }
+

@@ -82,7 +82,19 @@ export function normalize(raw: any): any {
         : [],
       boundaryName: saved.boundaryName === void 0 || saved.boundaryName === null ? "" : String(saved.boundaryName),
       // ids of the points held out of the surface because they carried no level
-      surveyControl: Array.isArray(saved.surveyControl) ? saved.surveyControl.map((id) => String(id)) : []
+      surveyControl: Array.isArray(saved.surveyControl) ? saved.surveyControl.map((id) => String(id)) : [],
+      // a LandXML surface carries its own triangles; they are kept so the
+      // takeoff measures the same surface Civil 3D measured
+      surfaceFaces: Array.isArray(saved.surfaceFaces)
+        ? saved.surfaceFaces
+            .filter((face) => Array.isArray(face) && face.length === 3 && face.every((value) => Number.isFinite(Number(value))))
+            .map((face) => face.map((value) => Number(value)))
+        : [],
+      surfaceName: saved.surfaceName === void 0 || saved.surfaceName === null ? "" : String(saved.surfaceName),
+      // the figures from his own Civil 3D report, kept beside ours for comparison
+      refArea: saved.refArea === void 0 || saved.refArea === null ? "" : String(saved.refArea),
+      refCut: saved.refCut === void 0 || saved.refCut === null ? "" : String(saved.refCut),
+      refFill: saved.refFill === void 0 || saved.refFill === null ? "" : String(saved.refFill)
     };
   });
   return out;
@@ -204,13 +216,27 @@ export function reportModelFrom(norm, projectName, dateLabel) {
         const where = g.bounded
           ? `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 (${fmt((g.boundary || []).length, 0)} \u0646\u0642\u0637\u0629\u060C ${fmt(g.boundaryArea, 0)} \u0645\xB2) \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`
           : `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
+        // the reference figures he types from Civil 3D, beside ours
+        const diff = (ours, theirs) => {
+          const a = Number(ours);
+          const b = Number(theirs);
+          if (!Number.isFinite(a) || !Number.isFinite(b) || b === 0) return null;
+          const percent = ((a - b) / b) * 100;
+          return `${percent >= 0 ? "+" : ""}${percent.toFixed(2)}%`;
+        };
+        const compare = [
+          diff(g.area, g.refArea) ? `\u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0628\u062F\u0644 ${fmt(Number(g.refArea), 2)} (${diff(g.area, g.refArea)})` : "",
+          diff(g.cut, g.refCut) ? `\u0627\u0644\u062D\u0641\u0631 ${fmt(g.cut, 2)} \u0628\u062F\u0644 ${fmt(Number(g.refCut), 2)} (${diff(g.cut, g.refCut)})` : "",
+          diff(g.fill, g.refFill) ? `\u0627\u0644\u0631\u062F\u0645 ${fmt(g.fill, 2)} \u0628\u062F\u0644 ${fmt(Number(g.refFill), 2)} (${diff(g.fill, g.refFill)})` : "",
+        ].filter(Boolean);
+        const compared = compare.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${compare.join(" \xB7 ")}` : "";
         if (g.cut > 0) {
           rows.push({
             bracket: 1,
             item: g.bounded
               ? "\u062D\u0641\u0631 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639"
               : "\u062D\u0641\u0631 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0646\u0642\u0627\u0637 \u0627\u0644\u0631\u0641\u0639",
-            desc: where,
+            desc: `${where}${compared}`,
             qty: g.buy,
             unit: "\u0645\xB3",
             price: g.price || null,
@@ -228,7 +254,7 @@ export function reportModelFrom(norm, projectName, dateLabel) {
             item: g.bounded
               ? "\u0631\u062F\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639"
               : "\u0631\u062F\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0646\u0642\u0627\u0637 \u0627\u0644\u0631\u0641\u0639",
-            desc: `${where} \xB7 \u0635\u0627\u0641\u064A ${fmt(g.net, 2)} \u0645\xB3`,
+            desc: `${where}${compared} \xB7 \u0635\u0627\u0641\u064A ${fmt(g.net, 2)} \u0645\xB3`,
             qty: g.fill,
             unit: "\u0645\xB3",
             price: null,

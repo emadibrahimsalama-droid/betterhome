@@ -559,6 +559,33 @@ export function tinVolume(
   if (!points || points.length < 3 || !Number.isFinite(design)) return null;
   const triangles = delaunay(points);
   if (!triangles.length) return null;
+  return volumeOver(points, triangles, design, boundary);
+}
+
+// The same volume, over triangles that came from somewhere else: a LandXML
+// surface exported from Civil 3D carries its own triangulation, and using it
+// instead of building one means both programs measure the same surface.
+export function tinVolumeFromFaces(
+  points: SurveyPoint[],
+  faces: number[][],
+  design: number,
+  boundary?: BoundaryPoint[] | null,
+): TinResult | null {
+  if (!points || points.length < 3 || !faces || !faces.length || !Number.isFinite(design)) return null;
+  const triangles: Tri[] = faces
+    .filter((face) => face && face.length === 3)
+    .map((face) => ({ a: face[0], b: face[1], c: face[2] }))
+    .filter((tri) => tri.a >= 0 && tri.b >= 0 && tri.c >= 0 && tri.a < points.length && tri.b < points.length && tri.c < points.length);
+  if (!triangles.length) return null;
+  return volumeOver(points, triangles, design, boundary);
+}
+
+function volumeOver(
+  points: SurveyPoint[],
+  triangles: Tri[],
+  design: number,
+  boundary?: BoundaryPoint[] | null,
+): TinResult | null {
   const bound = boundary && boundary.length >= 3 ? boundary : null;
   let area = 0;
   let cut = 0;
@@ -677,4 +704,117 @@ export function parseDxfBoundary(text: string): BoundaryPoint[] {
     }
   }
   return bestArea > 0 ? best : [];
+}
+
+// ---------------------------------------------------------------------------
+// LandXML: the surface Civil 3D itself exports.
+//
+// Export → LandXML writes the surface's own points, its own triangles and its
+// own boundary. Reading those instead of rebuilding a surface from shots means
+// the takeoff is a readout of his surface, not a second opinion on it: the only
+// thing left to agree on is the design plane.
+
+export interface LandXmlSurface {
+  name: string;
+  points: SurveyPoint[];
+  faces: number[][];
+  boundary: BoundaryPoint[];
+  order: 'NEZ' | 'ENZ';
+}
+
+// LandXML lists a point as northing, easting, elevation. Some exports hand over
+// easting first, so when a survey is already loaded the order that lands the
+// surface on top of the survey is the one taken, and the app says which it used.
+export function parseLandXml(text: string, reference?: SurveyPoint[]): LandXmlSurface | null {
+  const xml = String(text || '');
+  if (!/<LandXML/i.test(xml)) return null;
+  if (typeof DOMParser === 'undefined') return null;
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(xml, 'application/xml');
+  } catch {
+    return null;
+  }
+  if (doc.getElementsByTagName('parsererror').length > 0) return null;
+  const surfaces = Array.from(doc.getElementsByTagName('Surface'));
+  if (!surfaces.length) return null;
+  const usable = surfaces.find((surface) => surface.getElementsByTagName('F').length > 0) || surfaces[0];
+
+  const readPoints = (order: 'NEZ' | 'ENZ'): { points: SurveyPoint[]; index: Map<string, number> } => {
+    const points: SurveyPoint[] = [];
+    const index = new Map<string, number>();
+    const holders = usable.getElementsByTagName('Pnts');
+    const holder = holders.length ? holders[0] : usable;
+    Array.from(holder.getElementsByTagName('P')).forEach((element, position) => {
+      const numbers = String(element.textContent || '').trim().split(/[\s,]+/).map(Number);
+      if (numbers.length < 3 || numbers.slice(0, 3).some((value) => !Number.isFinite(value))) return;
+      const id = element.getAttribute('id') || String(position + 1);
+      const first = numbers[0];
+      const second = numbers[1];
+      index.set(id, points.length);
+      points.push(
+        order === 'NEZ'
+          ? { id, n: first, e: second, z: numbers[2] }
+          : { id, e: first, n: second, z: numbers[2] },
+      );
+    });
+    return { points, index };
+  };
+
+  const middle = (list: SurveyPoint[]) => {
+    if (!list.length) return { e: 0, n: 0 };
+    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+    for (const point of list) {
+      minE = Math.min(minE, point.e);
+      maxE = Math.max(maxE, point.e);
+      minN = Math.min(minN, point.n);
+      maxN = Math.max(maxN, point.n);
+    }
+    return { e: (minE + maxE) / 2, n: (minN + maxN) / 2 };
+  };
+
+  const nez = readPoints('NEZ');
+  const enz = readPoints('ENZ');
+  let order: 'NEZ' | 'ENZ' = 'NEZ';
+  if (reference && reference.length >= 3) {
+    const target = middle(reference);
+    const dNez = (middle(nez.points).e - target.e) ** 2 + (middle(nez.points).n - target.n) ** 2;
+    const dEnz = (middle(enz.points).e - target.e) ** 2 + (middle(enz.points).n - target.n) ** 2;
+    order = dEnz < dNez ? 'ENZ' : 'NEZ';
+  }
+  const chosen = order === 'NEZ' ? nez : enz;
+  if (chosen.points.length < 3) return null;
+
+  const faces: number[][] = [];
+  Array.from(usable.getElementsByTagName('F')).forEach((element) => {
+    const ids = String(element.textContent || '').trim().split(/[\s,]+/).filter(Boolean);
+    if (ids.length < 3) return;
+    const triangle = ids.slice(0, 3).map((id) => chosen.index.get(id));
+    if (triangle.every((value) => typeof value === 'number')) faces.push(triangle as number[]);
+  });
+
+  // the outer boundary of the surface, when the export carries one
+  let boundary: BoundaryPoint[] = [];
+  const boundaryHolders = Array.from(usable.getElementsByTagName('Boundary'));
+  const outer = boundaryHolders.find((element) => /outer/i.test(element.getAttribute('bdyType') || '')) || boundaryHolders[0];
+  if (outer) {
+    Array.from(outer.getElementsByTagName('P')).forEach((element) => {
+      const id = element.getAttribute('id');
+      if (id && chosen.index.has(id)) {
+        const point = chosen.points[chosen.index.get(id) as number];
+        boundary.push({ e: point.e, n: point.n });
+        return;
+      }
+      const numbers = String(element.textContent || '').trim().split(/[\s,]+/).map(Number);
+      if (numbers.length < 2 || !Number.isFinite(numbers[0]) || !Number.isFinite(numbers[1])) return;
+      boundary.push(order === 'NEZ' ? { e: numbers[1], n: numbers[0] } : { e: numbers[0], n: numbers[1] });
+    });
+  }
+  return {
+    name: usable.getAttribute('name') || usable.getAttribute('desc') || 'LandXML',
+    points: chosen.points,
+    faces,
+    boundary: boundary.length >= 3 ? boundary : [],
+    order,
+  };
 }
