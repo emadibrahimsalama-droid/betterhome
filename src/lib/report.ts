@@ -151,7 +151,7 @@ export function planHtml(model) {
   return `<div style="margin:6px 0 10px;padding:8px 10px;border:1px solid #e6dccd;border-radius:8px;background:#fffdf9">
       <div style="font-size:10px;color:#6b5847;margin-bottom:6px" dir="rtl">مخطط الشبكة والحفر والردم في كل خانة</div>
       <div style="display:flex;justify-content:center">${svg}</div>
-      <div style="margin-top:6px;font-size:9px;color:#8a8078;line-height:1.7" dir="rtl">البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية برّه حدود الرفع. مقاس الخانة ${num(model.planMeta.size, 0)} × ${num(model.planMeta.size, 0)} م · منسوب التصميم ${num(model.planMeta.design, 3)} م · الخلايا المغطاة ${num(model.planMeta.cells, 0)} وخارج الرفع ${num(model.planMeta.outside, 0)}</div>
+      <div style="margin-top:6px;font-size:9px;color:#8a8078;line-height:1.7" dir="rtl">البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب (تقدير بالشبكة للمراجعة، والحجم المعتمد من الجدول بطريقة TIN). الخانات الرمادية برّه حدود الرفع. مقاس الخانة ${num(model.planMeta.size, 0)} × ${num(model.planMeta.size, 0)} م · منسوب التصميم ${num(model.planMeta.design, 3)} م · ${model.planMeta.bounded ? `مقصوص على حدود الموقع (${num(model.planMeta.boundaryArea, 0)} م²)` : 'على امتداد نقاط الرفع ومش على حدود الموقع'} · الخلايا المغطاة ${num(model.planMeta.cells, 0)} وخارج الرفع ${num(model.planMeta.outside, 0)}</div>
     </div>`;
 }
 

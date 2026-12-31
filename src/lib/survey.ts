@@ -21,6 +21,9 @@ export interface SurveyPoint {
 
 export interface SdrParse {
   points: SurveyPoint[];
+  // points recorded at exactly 0.000 while the rest of the site sits metres
+  // above it: control points with no level taken, kept out of the surface
+  control: SurveyPoint[];
   skipped: number;
   format: string;
   job: string;
@@ -88,7 +91,18 @@ export function parseSdr(text: string): SdrParse {
     seen.add(key);
     points.push({ id: id || String(points.length + 1), e, n, z });
   }
-  return { points, skipped, format: format || "SDR33", job };
+  // A reading of exactly 0.000 on a site whose other shots are metres above it
+  // is a control point with no level taken, not ground at the datum. Averaged in,
+  // it drags the surface down to zero across the site and turns cut into fill, so
+  // those points are held out of the surface and reported instead of being
+  // silently mixed in. A site genuinely flat at zero keeps them: the rule only
+  // applies when there are real levels to compare with and the zeros are a
+  // minority.
+  const zeros = points.filter((point) => point.z === 0);
+  const levelled = points.filter((point) => point.z !== 0);
+  const control = zeros.length > 0 && levelled.length >= 3 && zeros.length < points.length / 2 ? zeros : [];
+  const surface = control.length ? levelled : points;
+  return { points: surface, control, skipped, format: format || "SDR33", job };
 }
 
 export interface SurveyBounds {
@@ -347,6 +361,7 @@ export interface GridCell {
 
 export interface GridResult {
   size: number;
+  boundary?: BoundaryPoint[] | null;
   design: number;
   cols: number;
   rows: number;
@@ -365,7 +380,12 @@ export interface GridResult {
   maxFill: number;
 }
 
-export function computeGrid(points: SurveyPoint[], size: number, design: number): GridResult | null {
+export function computeGrid(
+  points: SurveyPoint[],
+  size: number,
+  design: number,
+  boundary?: BoundaryPoint[] | null,
+): GridResult | null {
   const bounds = surveyBounds(points);
   if (!bounds) return null;
   const step = Number(size) > 0 ? Number(size) : 5;
@@ -391,7 +411,10 @@ export function computeGrid(points: SurveyPoint[], size: number, design: number)
       const e = originE + (i + 0.5) * step;
       const n = originN + (j + 0.5) * step;
       const hit = triangles.length ? locate(points, triangles, e, n) : null;
-      const inside = hit !== null || (triangles.length === 0 && insideHull(convexHull(points), e, n));
+      // a cell counts only when it is inside the surveyed surface and, when a
+      // plot boundary is set, inside the plot as well
+      const inSurface = hit !== null || (triangles.length === 0 && insideHull(convexHull(points), e, n));
+      const inside = inSurface && (boundary && boundary.length >= 3 ? pointInPolygon(boundary, e, n) : true);
       const ground = hit ? hit.z : inside ? interpolate(points, e, n) : null;
       let cut = 0;
       let fill = 0;
@@ -414,6 +437,7 @@ export function computeGrid(points: SurveyPoint[], size: number, design: number)
   }
   return {
     size: step,
+    boundary: boundary && boundary.length >= 3 ? boundary : null,
     design,
     cols,
     rows,
@@ -431,4 +455,226 @@ export function computeGrid(points: SurveyPoint[], size: number, design: number)
     maxCut,
     maxFill,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The site boundary and the TIN volume.
+//
+// Civil 3D prices a site by building a TIN from the shots (a Delaunay
+// triangulation), clipping it to the plot boundary, and taking the volume
+// between that surface and the design plane. A cell-centre grid answers the
+// same question in a different way and lands on a different number, so the
+// takeoff follows Civil 3D's method: triangles, clipped, integrated exactly.
+
+export interface BoundaryPoint {
+  e: number;
+  n: number;
+}
+
+// Sutherland-Hodgman: clip a polygon (it may be concave) against a triangle.
+// Cutting the boundary by each triangle leaves the exact overlap of the two,
+// and the shoelace moments below stay correct even when the overlap falls into
+// several pieces, because the bridges between pieces are walked both ways.
+function clipToTriangle(poly: BoundaryPoint[], a: SurveyPoint, b: SurveyPoint, c: SurveyPoint): BoundaryPoint[] {
+  const ccw = (b.e - a.e) * (c.n - a.n) - (b.n - a.n) * (c.e - a.e) > 0;
+  const clip = ccw ? [a, b, c] : [a, c, b];
+  let out = poly;
+  for (let i = 0; i < 3 && out.length > 0; i += 1) {
+    const p = clip[i];
+    const q = clip[(i + 1) % 3];
+    const side = (point: BoundaryPoint) => (q.e - p.e) * (point.n - p.n) - (q.n - p.n) * (point.e - p.e);
+    const next: BoundaryPoint[] = [];
+    for (let k = 0; k < out.length; k += 1) {
+      const cur = out[k];
+      const nxt = out[(k + 1) % out.length];
+      const sc = side(cur);
+      const sn = side(nxt);
+      if (sc >= -1e-12) next.push(cur);
+      if ((sc > 1e-12 && sn < -1e-12) || (sc < -1e-12 && sn > 1e-12)) {
+        const t = sc / (sc - sn);
+        next.push({ e: cur.e + (nxt.e - cur.e) * t, n: cur.n + (nxt.n - cur.n) * t });
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+// area and centroid of a polygon by the shoelace rule
+export function polygonMoments(poly: BoundaryPoint[]): { area: number; e: number; n: number } {
+  let a2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const cross = p.e * q.n - q.e * p.n;
+    a2 += cross;
+    cx += (p.e + q.e) * cross;
+    cy += (p.n + q.n) * cross;
+  }
+  const area = Math.abs(a2) / 2;
+  if (area < 1e-12) return { area: 0, e: 0, n: 0 };
+  return { area, e: cx / (3 * a2), n: cy / (3 * a2) };
+}
+
+// ray casting: is a point inside the plot boundary
+export function pointInPolygon(poly: BoundaryPoint[], e: number, n: number): boolean {
+  if (!poly || poly.length < 3) return true;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i];
+    const b = poly[j];
+    if (a.n > n !== b.n > n && e < ((b.e - a.e) * (n - a.n)) / (b.n - a.n) + a.e) inside = !inside;
+  }
+  return inside;
+}
+
+export function boundaryArea(boundary: BoundaryPoint[] | null | undefined): number {
+  if (!boundary || boundary.length < 3) return 0;
+  return polygonMoments(boundary).area;
+}
+
+export interface TinResult {
+  area: number;
+  cut: number;
+  fill: number;
+  net: number;
+  triangles: number;
+  bounded: boolean;
+  boundaryArea: number;
+  minGround: number;
+  maxGround: number;
+}
+
+// Volume between the TIN and the design plane, exactly, over the triangles
+// clipped to the boundary. The surface is flat inside one triangle, so the
+// volume over any piece of it is the piece's area times the depth at the
+// piece's centroid: no sampling, no cell rounding.
+export function tinVolume(
+  points: SurveyPoint[],
+  design: number,
+  boundary?: BoundaryPoint[] | null,
+): TinResult | null {
+  if (!points || points.length < 3 || !Number.isFinite(design)) return null;
+  const triangles = delaunay(points);
+  if (!triangles.length) return null;
+  const bound = boundary && boundary.length >= 3 ? boundary : null;
+  let area = 0;
+  let cut = 0;
+  let fill = 0;
+  let minGround = Infinity;
+  let maxGround = -Infinity;
+  for (const tri of triangles) {
+    const a = points[tri.a];
+    const b = points[tri.b];
+    const c = points[tri.c];
+    const piece = bound ? clipToTriangle(bound, a, b, c) : [a, b, c].map((p) => ({ e: p.e, n: p.n }));
+    if (!piece || piece.length < 3) continue;
+    const m = polygonMoments(piece);
+    if (!(m.area > 1e-9)) continue;
+    const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+    if (Math.abs(det) < 1e-12) continue;
+    const l1 = ((b.n - c.n) * (m.e - c.e) + (c.e - b.e) * (m.n - c.n)) / det;
+    const l2 = ((c.n - a.n) * (m.e - c.e) + (a.e - c.e) * (m.n - c.n)) / det;
+    const l3 = 1 - l1 - l2;
+    const z = l1 * a.z + l2 * b.z + l3 * c.z;
+    const depth = z - design;
+    area += m.area;
+    if (depth > 0) cut += depth * m.area;
+    else fill += -depth * m.area;
+    if (z < minGround) minGround = z;
+    if (z > maxGround) maxGround = z;
+  }
+  if (!(area > 0)) return null;
+  return {
+    area,
+    cut,
+    fill,
+    net: cut - fill,
+    triangles: triangles.length,
+    bounded: bound !== null,
+    boundaryArea: bound ? boundaryArea(bound) : 0,
+    minGround: Number.isFinite(minGround) ? minGround : 0,
+    maxGround: Number.isFinite(maxGround) ? maxGround : 0,
+  };
+}
+
+// A boundary pasted as text: one point per line, easting then northing, with a
+// space, a tab or a comma between them. Anything that is not a pair is ignored
+// so a pasted table with a header still reads.
+export function parseBoundaryText(text: string): BoundaryPoint[] {
+  const points: BoundaryPoint[] = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const fields = raw.trim().split(/[\s,;]+/).filter(Boolean);
+    if (fields.length < 2) continue;
+    const e = Number(fields[0]);
+    const n = Number(fields[1]);
+    if (Number.isFinite(e) && Number.isFinite(n)) points.push({ e, n });
+  }
+  return points;
+}
+
+// The boundary polyline out of a DXF. A drawing usually carries several
+// polylines (grid lines, text boxes, the plot itself), so the largest closed
+// one is taken: that is the plot. Both LWPOLYLINE and the older POLYLINE/VERTEX
+// form are read, and a polyline that was not flagged closed is closed anyway.
+export function parseDxfBoundary(text: string): BoundaryPoint[] {
+  const raw = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const candidates: BoundaryPoint[][] = [];
+  let current: BoundaryPoint[] | null = null;
+  let mode: "none" | "lw" | "poly" = "none";
+  let pendingX: number | null = null;
+  const flush = () => {
+    if (current && current.length >= 3) candidates.push(current);
+    current = null;
+    pendingX = null;
+    mode = "none";
+  };
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const code = Number(raw[i].trim());
+    if (!Number.isFinite(code)) continue;
+    const value = raw[i + 1];
+    if (code === 0) {
+      const name = value.trim().toUpperCase();
+      if (name === "LWPOLYLINE") {
+        flush();
+        mode = "lw";
+        current = [];
+        continue;
+      }
+      if (name === "POLYLINE") {
+        flush();
+        mode = "poly";
+        current = [];
+        continue;
+      }
+      if (mode === "poly" && (name === "VERTEX" || name === "SEQEND")) {
+        if (name === "SEQEND") flush();
+        else pendingX = null;
+        continue;
+      }
+      if (mode !== "none") flush();
+      continue;
+    }
+    if (!current) continue;
+    if (code === 10) pendingX = Number(value);
+    else if (code === 20 && pendingX !== null) {
+      const n = Number(value);
+      if (Number.isFinite(pendingX) && Number.isFinite(n)) current.push({ e: pendingX, n });
+      pendingX = null;
+    }
+  }
+  flush();
+  if (!candidates.length) return [];
+  let best = candidates[0];
+  let bestArea = boundaryArea(best);
+  for (const candidate of candidates.slice(1)) {
+    const candidateArea = boundaryArea(candidate);
+    if (candidateArea > bestArea) {
+      best = candidate;
+      bestArea = candidateArea;
+    }
+  }
+  return bestArea > 0 ? best : [];
 }

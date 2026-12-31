@@ -4,13 +4,24 @@
 
 import { useMemo, useState } from 'react';
 import { gridCalc, fmt } from '../lib/calc';
-import { parseSdr } from '../lib/survey';
+import { parseSdr, parseDxfBoundary, parseBoundaryText, boundaryArea } from '../lib/survey';
 
 const SIZES = ['1', '2', '5', '10', '20'];
+
+// A phone keyboard set to numbers often has no minus key, so the sign gets its
+// own button: type 3, tap ±, and the design level is -3.
+function flipSign(raw: any): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '-';
+  if (text.startsWith('-')) return text.slice(1);
+  if (text.startsWith('+')) return `-${text.slice(1)}`;
+  return `-${text}`;
+}
 
 export function SurveyImport({ value, onChange }: { value: any; onChange: (patch: any) => void }) {
   const [message, setMessage] = useState('');
   const [pasted, setPasted] = useState('');
+  const [boundaryText, setBoundaryText] = useState('');
   const g = gridCalc(value);
   const grid = g.grid;
 
@@ -71,8 +82,17 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
         );
         return;
       }
-      onChange({ survey: parsed.points, surveyName: file.name || 'ملف بدون اسم', design: '', gridSize: value.gridSize || '5' });
-      setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من ${file.name || 'ملف بدون اسم'}${parsed.skipped ? ` · ${fmt(parsed.skipped, 0)} سطر اتخطى` : ''}.`);
+      onChange({
+        survey: parsed.points,
+        surveyName: file.name || 'ملف بدون اسم',
+        design: '',
+        gridSize: value.gridSize || '5',
+        surveyControl: parsed.control.map((point) => point.id),
+      });
+      const control = parsed.control.length
+        ? ` · ${fmt(parsed.control.length, 0)} نقطة منسوبها 0.000 (نقاط تحكم) اتستبعدت من السطح`
+        : '';
+      setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من ${file.name || 'ملف بدون اسم'}${parsed.skipped ? ` · ${fmt(parsed.skipped, 0)} سطر اتخطى` : ''}${control}.`);
     } catch (error) {
       console.error('[SDR] read failed', error);
       setMessage('مش قادر أقرا الملف ده من المتصفح. جرّب تنزّله على الجهاز تاني، أو افتح «الصق محتوى الملف» تحت والصق الكلام.');
@@ -89,6 +109,28 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     }
     onChange({ survey: parsed.points, surveyName: 'نص ملصوق', design: '', gridSize: value.gridSize || '5' });
     setMessage(`اتقرأ ${fmt(parsed.points.length, 0)} نقطة من النص الملصوق.`);
+  }
+
+  function applyBoundary(points: Array<{ e: number; n: number }>, source: string) {
+    if (points.length < 3) {
+      setMessage(`${source}: مالقيتش حدود صالحة (لقي ${fmt(points.length, 0)} نقطة). الحدود محتاجة ٣ نقاط على الأقل.`);
+      return;
+    }
+    const area = boundaryArea(points);
+    onChange({ boundary: points, boundaryName: source });
+    setMessage(`${source}: حدود الموقع اتقرأت — ${fmt(points.length, 0)} نقطة · المساحة ${fmt(area, 0)} م².`);
+  }
+
+  async function importBoundaryFile(file: File | null) {
+    if (!file) return;
+    try {
+      const text = await readText(file);
+      const points = parseDxfBoundary(text);
+      applyBoundary(points, file.name || 'DXF');
+    } catch (error) {
+      console.error('[SDR] boundary read failed', error);
+      setMessage('مش قادر أقرا ملف الحدود ده. جرّب تصدّره DXF تاني، أو الصق نقاط الحدود تحت.');
+    }
   }
 
   return (
@@ -109,7 +151,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
           />
         </label>
         {g.points.length > 0 && (
-          <button type="button" className="hz-account-out" onClick={() => { onChange({ survey: [], surveyName: '', design: '' }); setMessage(''); }}>
+          <button type="button" className="hz-account-out" onClick={() => { onChange({ survey: [], surveyName: '', design: '', boundary: [], boundaryName: '' }); setMessage(''); }}>
             امسح الرفع
           </button>
         )}
@@ -140,7 +182,15 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             <span>الامتداد <b dir="ltr">{fmt(g.bounds.maxE - g.bounds.minE, 1)} × {fmt(g.bounds.maxN - g.bounds.minN, 1)}</b> م</span>
             <span>المناسيب <b dir="ltr">{fmt(g.bounds.minZ, 3)} – {fmt(g.bounds.maxZ, 3)}</b> م</span>
             <span>المتوسط <b>{fmt(g.bounds.avgZ, 3)}</b> م</span>
+            {(value.surveyControl || []).length > 0 && (
+              <span>نقاط تحكم بدون منسوب <b>{fmt((value.surveyControl || []).length, 0)}</b></span>
+            )}
           </div>
+          {(value.surveyControl || []).length > 0 && (
+            <p className="hz-hint" dir="auto">
+              نقاط منسوبها 0.000 ({(value.surveyControl || []).join('، ')}) اتستبعدت من السطح ومن المتوسط: دي نقاط تحكم من غير منسوب، ولو اتحسبت صفر كانت هتشد الأرض لتحت.
+            </p>
+          )}
 
           <div className="hz-fields hz-survey-controls">
             <label className="hz-field">
@@ -153,15 +203,68 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             </label>
             <label className="hz-field">
               <span className="hz-label">منسوب التصميم (م)</span>
-              <input
-                className="hz-input"
-                inputMode="decimal"
-                dir="ltr"
-                value={value.design ?? ''}
-                placeholder={fmt(g.bounds.avgZ, 3)}
-                onChange={(event) => onChange({ design: event.target.value })}
-              />
+              <span className="hz-design-row">
+                <input
+                  className="hz-input"
+                  inputMode="decimal"
+                  dir="ltr"
+                  value={value.design ?? ''}
+                  placeholder={fmt(g.bounds.avgZ, 3)}
+                  onChange={(event) => onChange({ design: event.target.value })}
+                />
+                <button
+                  type="button"
+                  className="hz-account-out hz-design-sign"
+                  aria-label="اقلب إشارة المنسوب"
+                  title="سالب / موجب"
+                  onClick={() => onChange({ design: flipSign(value.design) })}
+                >
+                  ±
+                </button>
+              </span>
             </label>
+          </div>
+          <p className="hz-hint">لو الكيبورد مافيهوش علامة سالب، اكتب 3 وبعدين اضغط ± يبقى ‎-3.</p>
+
+          <div className="hz-survey-boundary">
+            <span className="hz-label">حدود الموقع (بولي لاين)</span>
+            <div className="hz-survey-import">
+              <label className="hz-file-btn">
+                استورد حدود DXF
+                <input
+                  type="file"
+                  onChange={(event) => {
+                    const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+                    void importBoundaryFile(picked);
+                    window.setTimeout(() => { event.target.value = ''; }, 0);
+                  }}
+                />
+              </label>
+              {g.boundary.length > 0 && (
+                <button type="button" className="hz-account-out" onClick={() => { onChange({ boundary: [], boundaryName: '' }); setMessage('حدود الموقع اتشالت: الأرقام رجعت على امتداد نقاط الرفع.'); }}>
+                  امسح الحدود
+                </button>
+              )}
+              {value.boundaryName && <span className="hz-hint hz-survey-name" dir="ltr">{value.boundaryName}</span>}
+            </div>
+            <details className="hz-survey-paste">
+              <summary>الصق نقاط الحدود</summary>
+              <textarea
+                className="hz-text"
+                rows={5}
+                dir="ltr"
+                value={boundaryText}
+                onChange={(event) => setBoundaryText(event.target.value)}
+                placeholder={'682520 805010\n682700 805010\n682700 805240\n682520 805240'}
+              />
+              <button type="button" className="hz-projects-btn" onClick={() => applyBoundary(parseBoundaryText(boundaryText), 'النقاط الملصوقة')}>اقرأ الحدود</button>
+              <span className="hz-hint">كل سطر: الإحداثي الأول وبعده الثاني، بينهم مسافة أو فاصلة. الترتيب هو ترتيب الدورة حول الموقع.</span>
+            </details>
+            {g.boundary.length > 0 && (
+              <p className="hz-hint">
+                حدود الموقع: <b>{fmt(g.boundary.length, 0)}</b> نقطة · مساحة الحدود <b>{fmt(g.boundaryArea, 0)}</b> م²
+              </p>
+            )}
           </div>
           <div className="hz-survey-actions">
             <button type="button" className="hz-account-out" onClick={() => onChange({ design: String(Number(g.bounds!.avgZ.toFixed(3))) })}>
@@ -176,19 +279,27 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
           </div>
 
           <div className="hz-grid-out hz-survey-out">
-            <span>الخلايا <b>{fmt(g.cells, 0)}</b> من <b>{fmt(g.cells + g.cellsOutside, 0)}</b></span>
-            <span>المساحة المغطاة <b>{fmt(g.area, 0)}</b> م²</span>
+            <span>المساحة <b>{fmt(g.area, 0)}</b> م²</span>
             <span>حفر <b>{fmt(g.cut, 2)}</b> م³</span>
             <span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>
             <span>{g.net >= 0 ? 'حفر صافي' : 'ردم صافي'} <b>{fmt(Math.abs(g.net), 2)}</b> م³</span>
           </div>
 
-          {g.cellsOutside > 0 && (
+          {g.bounded ? (
+            <p className="hz-hint">
+              الحساب بطريقة TIN: سطح مثلثات من النقاط مقصوص على حدود الموقع، والحجم بينه وبين منسوب التصميم — نفس طريقة Civil 3D.
+            </p>
+          ) : (
             <p className="hz-survey-warn" role="status">
-              في {fmt(g.cellsOutside, 0)} خانة برّه حدود الرفع (معلّمة بالرمادي في الرسم) ومش داخلة في الحفر ولا الردم.
-              لو الموقع أكبر من الرفع، ارفع الناقص أو قلل مقاس الشبكة.
+              مافيش حدود موقع محددة: الأرقام دي على امتداد نقاط الرفع، مش على حدود الموقع. لو الرفع فيه نقاط برّه الأرض،
+              استورد حدود الموقع (DXF) أو الصق نقاطها فوق، والأرقام هتتقص على الأرض بس.
             </p>
           )}
+
+          <p className="hz-hint">
+            تقدير بالشبكة (تقريبي للمراجعة): الخلايا <b>{fmt(g.cells, 0)}</b> من <b>{fmt(g.cells + g.cellsOutside, 0)}</b> ·
+            المساحة <b>{fmt(g.gridArea, 0)}</b> م² · حفر <b>{fmt(g.gridCut, 2)}</b> م³ · ردم <b>{fmt(g.gridFill, 2)}</b> م³.
+          </p>
 
           {grid && plan && (
             <div className="hz-plan-wrap">
@@ -230,6 +341,17 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                     </g>
                   );
                 })}
+                {grid.boundary && grid.boundary.length >= 3 && (
+                  <polygon
+                    points={grid.boundary
+                      .map((point) => `${(((point.e - grid.originE) / grid.size) * plan.cellPx).toFixed(1)},${((grid.rows - (point.n - grid.originN) / grid.size) * plan.cellPx).toFixed(1)}`)
+                      .join(' ')}
+                    fill="none"
+                    stroke="#7a2f2f"
+                    strokeWidth={Math.max(1.4, plan.cellPx * 0.09)}
+                    strokeLinejoin="round"
+                  />
+                )}
               </svg>
               <p className="hz-hint">
                 البرتقالي حفر والأزرق ردم، والرقم كمية الخانة بالمتر المكعب. الخانات الرمادية برّه حدود الرفع.

@@ -2,7 +2,7 @@
 // electrical/plumbing and finishing. Recovered from the shipped build and
 // verified statement-for-statement against it.
 
-import { computeGrid, surveyBounds, type GridResult, type SurveyPoint } from "./survey";
+import { computeGrid, surveyBounds, tinVolume, boundaryArea, type GridResult, type SurveyPoint, type TinResult, type BoundaryPoint } from "./survey";
 
 export const SECTIONS = [
   { id: "grid", label: "\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0634\u0628\u0643\u064A\u0629", title: "\u062D\u0635\u0631 \u0627\u0644\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629", unit: "\u0645\u00B3" },
@@ -307,6 +307,19 @@ export function bracketTotals(section, bracket, s) {
   }
   return { qty, cost, priced, lines: lines.length };
 }
+// the site boundary as stored on the record: a list of {e,n} corners
+export function boundaryPoints(raw): BoundaryPoint[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BoundaryPoint[] = [];
+  raw.forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const e = Number(item.e);
+    const n = Number(item.n);
+    if (Number.isFinite(e) && Number.isFinite(n)) out.push({ e, n });
+  });
+  return out;
+}
+
 export function gridCalc(data) {
   const d = data || {};
   const readings = String(d.readings || "")
@@ -324,22 +337,27 @@ export function gridCalc(data) {
   const size = parseNum(d.gridSize) || 5;
   const designTyped = parseNum(d.design);
   const design = Number.isFinite(designTyped) ? designTyped : bounds ? bounds.avgZ : NaN;
-  const computed = survey.length >= 3 && Number.isFinite(design) ? computeGrid(survey, size, design) : null;
+  const boundary = boundaryPoints(d.boundary);
+  // the takeoff follows Civil 3D: the TIN over the shots, clipped to the plot
+  // boundary, against the design plane. The cell grid stays as the drawing and
+  // as the approximate cross-check.
+  const tin = survey.length >= 3 && Number.isFinite(design) ? tinVolume(survey, design, boundary) : null;
+  const computed = survey.length >= 3 && Number.isFinite(design) ? computeGrid(survey, size, design, boundary) : null;
 
   if (computed) {
-    const cut = computed.cutTotal;
-    const fill = computed.fillTotal;
+    const cut = tin ? tin.cut : computed.cutTotal;
+    const fill = tin ? tin.fill : computed.fillTotal;
     const buy = cut * (1 + factor / 100);
     return {
       count: survey.length,
       sum: survey.reduce((total, point) => total + point.z, 0),
       avg: bounds ? bounds.avgZ : 0,
       level: design,
-      area: computed.area,
+      area: tin ? tin.area : computed.area,
       depth: bounds ? bounds.avgZ - design : 0,
       cut,
       fill,
-      net: computed.netTotal,
+      net: tin ? tin.net : computed.netTotal,
       factor,
       buy,
       price,
@@ -355,8 +373,17 @@ export function gridCalc(data) {
       cells: computed.cellsInside,
       cellsOutside: computed.cellsOutside,
       grid: computed as GridResult,
-      minGround: computed.minGround,
-      maxGround: computed.maxGround
+      minGround: tin ? tin.minGround : computed.minGround,
+      maxGround: tin ? tin.maxGround : computed.maxGround,
+      tin: tin as TinResult | null,
+      bounded: Boolean(tin && tin.bounded),
+      boundary,
+      boundaryArea: boundaryArea(boundary),
+      // the grid is the drawing; the TIN is the number. Kept apart so the panel
+      // can say which one it is showing.
+      gridCut: computed.cutTotal,
+      gridFill: computed.fillTotal,
+      gridArea: computed.area
     };
   }
 
@@ -396,7 +423,14 @@ export function gridCalc(data) {
     cellsOutside: 0,
     grid: null as GridResult | null,
     minGround: 0,
-    maxGround: 0
+    maxGround: 0,
+    tin: null as TinResult | null,
+    bounded: false,
+    boundary,
+    boundaryArea: boundaryArea(boundary),
+    gridCut: 0,
+    gridFill: 0,
+    gridArea: 0
   };
 }
 

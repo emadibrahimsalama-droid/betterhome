@@ -73,7 +73,16 @@ export function normalize(raw: any): any {
         : [],
       surveyName: saved.surveyName === void 0 || saved.surveyName === null ? "" : String(saved.surveyName),
       gridSize: saved.gridSize === void 0 || saved.gridSize === null ? "5" : String(saved.gridSize),
-      design: saved.design === void 0 || saved.design === null ? "" : String(saved.design)
+      design: saved.design === void 0 || saved.design === null ? "" : String(saved.design),
+      // the plot boundary the TIN is clipped to, and where it came from
+      boundary: Array.isArray(saved.boundary)
+        ? saved.boundary
+            .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)))
+            .map((point) => ({ e: Number(point.e), n: Number(point.n) }))
+        : [],
+      boundaryName: saved.boundaryName === void 0 || saved.boundaryName === null ? "" : String(saved.boundaryName),
+      // ids of the points held out of the surface because they carried no level
+      surveyControl: Array.isArray(saved.surveyControl) ? saved.surveyControl.map((id) => String(id)) : []
     };
   });
   return out;
@@ -189,14 +198,18 @@ export function reportModelFrom(norm, projectName, dateLabel) {
       const g = part.grid || {};
       if (g.survey && g.grid) {
         plan = g.grid;
-        planMeta = { size: g.size, design: g.design, cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area };
+        planMeta = { size: g.size, design: g.design, cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area, bounded: g.bounded, boundaryPoints: (g.boundary || []).length, boundaryArea: g.boundaryArea, gridCut: g.gridCut, gridFill: g.gridFill };
       }
       if (g.survey) {
-        const where = `${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0634\u0628\u0643\u0629 ${fmt(g.size, 0)} \xD7 ${fmt(g.size, 0)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645\u064A ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0627\u0644\u0645\u063A\u0637\u0627\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
+        const where = g.bounded
+          ? `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \xB7 \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 (${fmt((g.boundary || []).length, 0)} \u0646\u0642\u0637\u0629\u060C ${fmt(g.boundaryArea, 0)} \u0645\xB2) \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`
+          : `TIN \u0645\u0646 ${fmt(g.points.length, 0)} \u0646\u0642\u0637\u0629 \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0627\u0644\u0631\u0641\u0639 \u0648\u0645\u0634 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639 \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(g.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(g.area, 0)} \u0645\xB2`;
         if (g.cut > 0) {
           rows.push({
             bracket: 1,
-            item: "\u062D\u0641\u0631 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",
+            item: g.bounded
+              ? "\u062D\u0641\u0631 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639"
+              : "\u062D\u0641\u0631 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0646\u0642\u0627\u0637 \u0627\u0644\u0631\u0641\u0639",
             desc: where,
             qty: g.buy,
             unit: "\u0645\xB3",
@@ -212,7 +225,9 @@ export function reportModelFrom(norm, projectName, dateLabel) {
         if (g.fill > 0) {
           rows.push({
             bracket: 1,
-            item: "\u0631\u062F\u0645 \u0628\u0627\u0644\u0645\u064A\u0632\u0627\u0646\u064A\u0629 \u0627\u0644\u0634\u0628\u0643\u064A\u0629",
+            item: g.bounded
+              ? "\u0631\u062F\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0645\u0642\u0635\u0648\u0635 \u0639\u0644\u0649 \u062D\u062F\u0648\u062F \u0627\u0644\u0645\u0648\u0642\u0639"
+              : "\u0631\u062F\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 TIN \u0639\u0644\u0649 \u0627\u0645\u062A\u062F\u0627\u062F \u0646\u0642\u0627\u0637 \u0627\u0644\u0631\u0641\u0639",
             desc: `${where} \xB7 \u0635\u0627\u0641\u064A ${fmt(g.net, 2)} \u0645\xB3`,
             qty: g.fill,
             unit: "\u0645\xB3",

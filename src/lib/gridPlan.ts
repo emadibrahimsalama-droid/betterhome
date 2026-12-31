@@ -51,6 +51,16 @@ export function gridPlanSvg(grid: GridResult, options: PlanOptions = {}): string
       );
     }
   });
+  if (grid.boundary && grid.boundary.length >= 3) {
+    const points = grid.boundary
+      .map((point) => {
+        const x = ((point.e - grid.originE) / grid.size) * cellPx;
+        const y = height - ((point.n - grid.originN) / grid.size) * cellPx;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+    parts.push(`<polygon points="${points}" fill="none" stroke="#7a2f2f" stroke-width="${Math.max(1.4, cellPx * 0.09).toFixed(1)}" stroke-linejoin="round"/>`);
+  }
   parts.push('</svg>');
   return parts.join('');
 }

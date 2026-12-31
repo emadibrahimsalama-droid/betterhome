@@ -1133,3 +1133,21 @@ body {
 .hz-account-item:active { background: #f6efe4; }
 .hz-account-item.is-exit { color: #a4482c; border-top: 1px solid #f0e7d9; border-radius: 0 0 10px 10px; margin-top: 4px; }
 .hz-account-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #f2e3d2; color: #8a5a2c; font-size: 11px; line-height: 20px; text-align: center; font-weight: 700; }
+
+/* the design level and its sign button: a phone number pad has no minus key */
+.hz-design-row { display: flex; align-items: center; gap: 6px; }
+.hz-design-row .hz-input { flex: 1 1 auto; min-width: 0; }
+.hz-design-sign {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border: 1px solid #d9cfc2 !important;
+  border-radius: 8px;
+  background: #fbf7f1 !important;
+  color: #5a4634 !important;
+  text-decoration: none !important;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+}
+.hz-survey-boundary { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
