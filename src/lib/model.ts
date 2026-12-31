@@ -71,11 +71,29 @@ export function normalize(raw: any): any {
     const saved = source[id] && typeof source[id] === "object" ? source[id] : {};
     let brackets = Array.isArray(saved.brackets) && saved.brackets.length ? saved.brackets : null;
     if (id === "grid") brackets = [];
-    else if (!brackets) brackets = [{ id: newId(id + "-b"), lines: [] }];
-    brackets = brackets.map((bracket) => ({
-      id: bracket && bracket.id ? bracket.id : newId("b"),
-      lines: bracket && Array.isArray(bracket.lines) ? bracket.lines : []
-    }));
+    // a bracket keeps the id it was saved with. One that has no id yet (a fresh
+    // section, or a bracket from an older save) takes an id built from its
+    // section and its place, so it is the same id on every reload instead of a
+    // new one each time the page opens.
+    else if (!brackets) brackets = [{ id: "", lines: [] }];
+    const taken = new Set<string>();
+    brackets = brackets.map((bracket, index) => {
+      const saved2 = bracket && bracket.id ? String(bracket.id) : "";
+      let next = saved2 && !taken.has(saved2) ? saved2 : "";
+      if (!next) {
+        next = id + "-b" + (index + 1);
+        let n = 1;
+        while (taken.has(next)) {
+          n += 1;
+          next = id + "-b" + (index + 1) + "-" + n;
+        }
+      }
+      taken.add(next);
+      return {
+        id: next,
+        lines: bracket && Array.isArray(bracket.lines) ? bracket.lines : []
+      };
+    });
     const activeId = brackets.length
       ? (brackets.some((bracket) => bracket.id === saved.activeId) ? saved.activeId : brackets[brackets.length - 1].id)
       : null;
