@@ -151,6 +151,20 @@ export function concreteVol(line) {
   if (isPile(line)) return pileVol(line);
   return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0) * (Number(line.hgt) || 0);
 }
+// Two ways a pile is made: a bored concrete pile, and a bentonite pile for
+// shoring a neighbouring building or wet soil. Same cylinder, same count, its
+// own price. The list is data: a third type is one line here, and the price
+// table takes it without a migration.
+export const PILE_TYPES = [
+  { id: "concrete", label: "خوازيق خرسانية" },
+  { id: "bentonite", label: "خوازيق بنتونايت" }
+];
+export function pileType(id) {
+  return PILE_TYPES.find((item) => item.id === id) || PILE_TYPES[0];
+}
+export function pileTypeId(id) {
+  return pileType(id).id;
+}
 export function isPile(line) {
   return concreteElement(line && line.type).id === "khawaziq";
 }
@@ -953,7 +967,7 @@ export function partsText(parts) {
 }
 export function groupKey(section, line) {
   if (section === "rebar") return String(Number(line.dia) || 0);
-  if (section === "concrete") return concreteElement(line.type).id;
+  if (section === "concrete") return isPile(line) ? `khawaziq-${pileTypeId(line.pile)}` : concreteElement(line.type).id;
   if (section === "dig") return "dig";
   if (section === "fill") return fillType(line.type).id;
   if (section === "finishing") return finishBand(line.band).id;
@@ -962,7 +976,7 @@ export function groupKey(section, line) {
 }
 export function groupLabel(section, line) {
   if (section === "rebar") return `\u0642\u0637\u0631 ${fmt(line.dia, 0)} \u0645\u0645`;
-  if (section === "concrete") return concreteElement(line.type).label;
+  if (section === "concrete") return isPile(line) ? pileType(line.pile).label : concreteElement(line.type).label;
   if (section === "dig") return "\u062D\u0641\u0631";
   if (section === "fill") return fillType(line.type).label;
   if (section === "finishing") return finishBand(line.band).label;
@@ -971,7 +985,13 @@ export function groupLabel(section, line) {
 }
 export function groupOrder(section, key) {
   if (section === "rebar") return Number(key) || 0;
-  if (section === "concrete") return CONCRETE_ELEMENTS.findIndex((item) => item.id === key);
+  if (section === "concrete") {
+    if (String(key).indexOf("khawaziq") === 0) {
+      const at = CONCRETE_ELEMENTS.findIndex((item) => item.id === "khawaziq");
+      return at + PILE_TYPES.findIndex((item) => `khawaziq-${item.id}` === key) / 10;
+    }
+    return CONCRETE_ELEMENTS.findIndex((item) => item.id === key);
+  }
   if (section === "dig") return 0;
   if (section === "fill") return FILL_TYPES.findIndex((item) => item.id === key);
   if (section === "finishing") return FINISH_BANDS.findIndex((item) => item.id === key);

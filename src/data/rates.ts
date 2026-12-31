@@ -42,3 +42,36 @@ export async function saveInterlockRate(thickness: unknown, price: unknown): Pro
     // offline or signed out: the line still stands, the memory just waits
   }
 }
+
+// The last price he used for each kind of pile, kept per company. A concrete
+// pile and a bentonite pile are not the same price, so the price follows the
+// type: pick bentonite and the app offers what he last paid for bentonite. It
+// is only a suggestion, the field stays open, and the figure he finally uses is
+// the one remembered for next time. The type is a plain string on the server,
+// so a third type needs no migration.
+export type PileRates = Record<string, number>;
+
+export async function fetchPileRates(): Promise<PileRates> {
+  if (!supabase || !isConfigured) return {};
+  const { data, error } = await supabase.rpc('pile_rates');
+  if (error) return {};
+  const out: PileRates = {};
+  (Array.isArray(data) ? data : []).forEach((row: any) => {
+    const key = String(row && row.pile_type || '').trim();
+    const price = Number(row && row.price);
+    if (key && Number.isFinite(price) && price > 0) out[key] = price;
+  });
+  return out;
+}
+
+export async function savePileRate(type: unknown, price: unknown): Promise<void> {
+  if (!supabase || !isConfigured) return;
+  const key = String(type || '').trim();
+  const value = Number(price);
+  if (!key || !Number.isFinite(value) || value <= 0) return;
+  try {
+    await supabase.rpc('pile_rate_save', { p_type: key, p_price: value });
+  } catch (error) {
+    // offline or signed out: the line still stands, the memory just waits
+  }
+}

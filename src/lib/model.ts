@@ -18,6 +18,7 @@ import {
   fmt,
   grandTotal,
   isPile,
+  pileType,
   pileDiaCm,
   pileDepth,
   pileVol,
@@ -151,7 +152,7 @@ export function normalize(raw: any): any {
 
 export function lineTitle(section, line) {
   if (section === "rebar") return `\u0642\u0637\u0631 ${fmt(line.dia, 0)} \u0645\u0645`;
-  if (section === "concrete") return concreteElement(line.type).label;
+  if (section === "concrete") return isPile(line) ? pileType(line.pile).label : concreteElement(line.type).label;
   if (section === "dig") return "\u062D\u0641\u0631";
   if (section === "fill") return fillType(line.type).label;
   if (section === "finishing") return isInterlock(line) ? `إنترلوك ${interlockThickLabel(line)}` : finishBand(line.band).label;
