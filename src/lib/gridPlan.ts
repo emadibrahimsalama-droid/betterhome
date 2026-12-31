@@ -26,7 +26,9 @@ export function gridPlanSvg(grid: GridResult, options: PlanOptions = {}): string
   const cellPx = options.cellPx || Math.max(16, Math.min(34, Math.floor(maxWidth / Math.max(grid.cols, grid.rows))));
   const width = grid.cols * cellPx;
   const height = grid.rows * cellPx;
-  const showNumbers = options.showNumbers !== false && cellPx >= 22;
+  // per-cell figures belong on the page, not only in the Excel: numbers are
+  // drawn down to a small cell, and only a very large grid is left as colours
+  const showNumbers = options.showNumbers !== false && cellPx >= 12;
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,

@@ -4,10 +4,21 @@
 export function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (import.meta.env.DEV) return; // a dev server and a cached shell fight each other
+  // a returning visitor must never sit on an old bundle: when a new worker
+  // takes over, the page reloads once so the new build is what they see
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
-      /* installability is a bonus, never a reason for the app to fail */
-    });
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' })
+      .then((registration) => registration.update().catch(() => undefined))
+      .catch(() => {
+        /* installability is a bonus, never a reason for the app to fail */
+      });
   });
 }
 

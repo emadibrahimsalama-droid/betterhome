@@ -608,10 +608,26 @@ function volumeOver(
     if (!(m.area > 1e-9)) continue;
     const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
     if (Math.abs(det) < 1e-12) continue;
+    // a sliver (three nearly collinear shots) has an ill-conditioned plane: its
+    // extrapolated level can fall outside the levels of its own corners, which
+    // is how a site entirely above the design level produced fill. The level is
+    // kept inside the triangle's own range, and a triangle whose height is
+    // negligible against its length is skipped altogether.
+    const longest = Math.max(
+      Math.hypot(b.e - a.e, b.n - a.n),
+      Math.hypot(c.e - b.e, c.n - b.n),
+      Math.hypot(a.e - c.e, a.n - c.n),
+    );
+    const height = longest > 0 ? (Math.abs(det) / longest) : 0;
+    if (height < 0.001) continue;
     const l1 = ((b.n - c.n) * (m.e - c.e) + (c.e - b.e) * (m.n - c.n)) / det;
     const l2 = ((c.n - a.n) * (m.e - c.e) + (a.e - c.e) * (m.n - c.n)) / det;
     const l3 = 1 - l1 - l2;
-    const z = l1 * a.z + l2 * b.z + l3 * c.z;
+    let z = l1 * a.z + l2 * b.z + l3 * c.z;
+    const lowest = Math.min(a.z, b.z, c.z);
+    const highest = Math.max(a.z, b.z, c.z);
+    if (z < lowest) z = lowest;
+    if (z > highest) z = highest;
     const depth = z - design;
     area += m.area;
     if (depth > 0) cut += depth * m.area;
@@ -855,6 +871,10 @@ export interface RegionResult {
   method: 'level' | 'surface';
   surfaceName: string;
   uncovered: number;
+  // the same volume measured a second way, and the gap between them
+  checkCut: number;
+  checkFill: number;
+  checkDiff: number;
 }
 
 export function regionVolumes(
@@ -893,6 +913,9 @@ export function regionVolumes(
         .map((face) => ({ a: face[0], b: face[1], c: face[2] }));
       const between = volumeBetweenSurfaces(surfacePoints, surfaceTris, design.points, designTris, null, clip);
       return {
+        checkCut: 0,
+        checkFill: 0,
+        checkDiff: 0,
         id: region.id,
         name: region.name,
         design: NaN,
@@ -909,7 +932,17 @@ export function regionVolumes(
     const volume = Number.isFinite(region.design)
       ? volumeOver(surfacePoints, surfaceTris, region.design, clip)
       : null;
+    // the same figure measured again on a 1 m grid of samples: two methods
+    // agreeing is the reason to trust the number, and disagreeing is the reason
+    // to stop and look
+    const check = volume && clip && clip.length >= 3 && Number.isFinite(region.design)
+      ? sampleVolume(surfacePoints, surfaceTris, region.design, clip, 1)
+      : null;
+    const checkDiff = check && volume && volume.cut > 0 ? Math.abs(check.cut - volume.cut) / volume.cut * 100 : 0;
     return {
+      checkCut: check ? check.cut : 0,
+      checkFill: check ? check.fill : 0,
+      checkDiff,
       id: region.id,
       name: region.name,
       design: region.design,
@@ -1327,4 +1360,69 @@ export function clipPolygonByConvex(subject: BoundaryPoint[], convex: BoundaryPo
     out = next;
   }
   return out;
+}
+
+// The same volume measured a second way, on a fine grid of samples rather than
+// by integrating triangles. It is slower and less exact, which is the point: two
+// different methods agreeing is a reason to trust the figure, and disagreeing is
+// a reason to stop and look.
+export function sampleVolume(
+  points: SurveyPoint[],
+  triangles: Tri[],
+  design: number,
+  boundary: BoundaryPoint[] | null,
+  step = 1,
+): { area: number; cut: number; fill: number } {
+  if (!points.length || !triangles.length || !boundary || boundary.length < 3) return { area: 0, cut: 0, fill: 0 };
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+  for (const point of boundary) {
+    minE = Math.min(minE, point.e);
+    maxE = Math.max(maxE, point.e);
+    minN = Math.min(minN, point.n);
+    maxN = Math.max(maxN, point.n);
+  }
+  const boxes = triangles.map((tri) => {
+    const a = points[tri.a];
+    const b = points[tri.b];
+    const c = points[tri.c];
+    return {
+      tri,
+      minE: Math.min(a.e, b.e, c.e),
+      maxE: Math.max(a.e, b.e, c.e),
+      minN: Math.min(a.n, b.n, c.n),
+      maxN: Math.max(a.n, b.n, c.n),
+    };
+  });
+  const size = step > 0 ? step : 1;
+  const cell = size * size;
+  let area = 0;
+  let cut = 0;
+  let fill = 0;
+  for (let e = minE + size / 2; e < maxE; e += size) {
+    for (let n = minN + size / 2; n < maxN; n += size) {
+      if (!pointInPolygon(boundary, e, n)) continue;
+      let level: number | null = null;
+      for (const box of boxes) {
+        if (e < box.minE || e > box.maxE || n < box.minN || n > box.maxN) continue;
+        const value = planeAt(points, box.tri, e, n);
+        if (value === null) continue;
+        const a = points[box.tri.a];
+        const b = points[box.tri.b];
+        const c = points[box.tri.c];
+        const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+        const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+        const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+        const l3 = 1 - l1 - l2;
+        if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+        level = value;
+        break;
+      }
+      if (level === null) continue;
+      area += cell;
+      const depth = level - design;
+      if (depth > 0) cut += depth * cell;
+      else fill += -depth * cell;
+    }
+  }
+  return { area, cut, fill };
 }

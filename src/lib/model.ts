@@ -261,10 +261,13 @@ export function reportModelFrom(norm, projectName, dateLabel) {
             const method = region.method === "surface"
               ? `\u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0633\u0637\u062D \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \xAB${region.surfaceName}\xBB`
               : `\u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(region.design, 3)} \u0645`;
+            const check = region.checkDiff > 0.5
+              ? ` \xB7 \u0627\u0644\u0631\u0642\u0645 \u0645\u062D\u062A\u0627\u062C \u0645\u0631\u0627\u062C\u0639\u0629 (\u0627\u0644\u062D\u0633\u0627\u0628 ${fmt(region.cut, 2)} \u0628\u062F\u0644 ${fmt(region.checkCut, 2)} \u0645\u0646 \u0627\u0644\u0639\u064A\u0646\u0629\u060C \u0641\u0631\u0642 ${region.checkDiff.toFixed(2)}%)`
+              : "";
             const covered = region.method === "surface" && region.uncovered > 0
               ? ` \xB7 ${fmt(region.uncovered, 0)} \u0645\xB2 \u0645\u0646 \u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0628\u0631\u0651\u0647 \u0633\u0637\u062D \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u0648\u0645\u0634 \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062D\u0633\u0627\u0628`
               : "";
-            const base = `${region.name} \xB7 TIN \xB7 ${method} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0645\xB2${covered}${parts.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${parts.join(" \xB7 ")}` : ""}`;
+            const base = `${region.name} \xB7 TIN \xB7 ${method} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0645\xB2${covered}${check}${parts.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${parts.join(" \xB7 ")}` : ""}`;
             if (region.cut > 0) {
               rows.push({
                 bracket: 1,

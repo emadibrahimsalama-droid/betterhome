@@ -8,7 +8,7 @@
 //    a new deploy lands in the cache and shows on the open after that
 //  - built assets carry a content hash in their filename, so caching them by
 //    URL can never mix two builds
-const VERSION = 'hasr-shamel-v2';
+const VERSION = 'hasr-shamel-v3';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const SHELL_URL = './index.html';

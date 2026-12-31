@@ -407,7 +407,20 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                       }}
                     />
                   </label>
-                  {region && region.designSurface && (
+                  {(() => {
+            const result = (g.regions || [])[active];
+            if (!result || !(result.cut > 0 || result.fill > 0)) return null;
+            const over = result.checkDiff > 0.5;
+            return (
+              <p className={over ? 'hz-survey-warn' : 'hz-hint'} role={over ? 'status' : undefined}>
+                مراجعة الرقم: الحساب الدقيق <b dir="ltr">{fmt(result.cut, 2)}</b> م³ · العينة على شبكة ١ م{' '}
+                <b dir="ltr">{fmt(result.checkCut, 2)}</b> م³ · الفرق <b dir="ltr">{result.checkDiff.toFixed(2)}%</b>
+                {over ? ' — الرقم محتاج مراجعة' : ''}
+              </p>
+            );
+          })()}
+
+          {region && region.designSurface && (
                     <button type="button" className="hz-account-out" onClick={() => patchRegion({ designSurface: null })}>
                       امسح سطح التصميم
                     </button>

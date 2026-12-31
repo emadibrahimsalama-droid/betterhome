@@ -416,9 +416,12 @@ export function gridCalc(data) {
         ? tinVolumeFromFaces(survey, faces, design, boundary)
         : tinVolume(survey, design, boundary)
       : null;
+  // the grid estimate must be measured at the same design level as the region,
+  // or the two lines on screen disagree about what the site is compared to
+  const gridDesign = regionDefs.length === 1 && Number.isFinite(regionDefs[0].design) ? regionDefs[0].design : design;
   const computed =
-    survey.length >= 3 && Number.isFinite(design)
-      ? computeGrid(survey, size, design, clipPolys.length ? clipPolys : boundary)
+    survey.length >= 3 && Number.isFinite(gridDesign)
+      ? computeGrid(survey, size, gridDesign, clipPolys.length ? clipPolys : boundary)
       : null;
 
   if (computed) {
@@ -429,7 +432,7 @@ export function gridCalc(data) {
       count: survey.length,
       sum: survey.reduce((total, point) => total + point.z, 0),
       avg: bounds ? bounds.avgZ : 0,
-      level: design,
+      level: regionDefs.length === 1 ? regionDefs[0].design : design,
       area: tin ? tin.area : computed.area,
       depth: bounds ? bounds.avgZ - design : 0,
       cut,
@@ -446,7 +449,7 @@ export function gridCalc(data) {
       points: survey,
       bounds,
       size: computed.size,
-      design,
+      design: regionDefs.length === 1 ? regionDefs[0].design : design,
       cells: computed.cellsInside,
       cellsOutside: computed.cellsOutside,
       grid: computed as GridResult,
