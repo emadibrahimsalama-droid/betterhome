@@ -204,6 +204,25 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
     patchRegion({ points: next });
   }
 
+  async function importDesignSurface(file: File | null) {
+    if (!file) return;
+    try {
+      const text = await readText(file);
+      const surface = parseLandXml(text, g.points && g.points.length ? g.points : undefined);
+      if (!surface || !surface.faces.length) {
+        setMessage('الملف ده مش LandXML فيه سطح TIN. من Civil 3D: اختار سطح التصميم، وبعدين Output ← Export LandXML.');
+        return;
+      }
+      patchRegion({
+        designSurface: { name: surface.name, points: surface.points, faces: surface.faces },
+      });
+      setMessage(`سطح التصميم «${surface.name}»: ${fmt(surface.points.length, 0)} نقطة و${fmt(surface.faces.length, 0)} مثلث. الحساب بقى بين السطحين.`);
+    } catch (error) {
+      console.error('[SDR] design surface read failed', error);
+      setMessage('مش قادر أقرا ملف سطح التصميم. جرّب تصدّره من Civil 3D تاني.');
+    }
+  }
+
   async function importSurfaceFile(file: File | null) {
     if (!file) return;
     try {
@@ -377,6 +396,22 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                       }}
                     />
                   </label>
+                  <label className="hz-file-btn">
+                    استورد سطح التصميم
+                    <input
+                      type="file"
+                      onChange={(event) => {
+                        const picked = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+                        void importDesignSurface(picked);
+                        window.setTimeout(() => { event.target.value = ''; }, 0);
+                      }}
+                    />
+                  </label>
+                  {region && region.designSurface && (
+                    <button type="button" className="hz-account-out" onClick={() => patchRegion({ designSurface: null })}>
+                      امسح سطح التصميم
+                    </button>
+                  )}
                   {regionPoints.length > 0 && (
                     <button type="button" className="hz-account-out" onClick={() => patchRegion({ points: [] })}>
                       امسح حدود المنطقة
@@ -450,6 +485,15 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             <span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>
             <span>{g.net >= 0 ? 'حفر صافي' : 'ردم صافي'} <b>{fmt(Math.abs(g.net), 2)}</b> م³</span>
           </div>
+
+          {region && region.designSurface && (
+            <p className="hz-hint">
+              المقارنة بسطح التصميم «{region.designSurface.name}» · {fmt((region.designSurface.faces || []).length, 0)} مثلث
+              {(g.regions || [])[active] && (g.regions || [])[active].uncovered > 0
+                ? ` · ${fmt((g.regions || [])[active].uncovered, 0)} م² من المنطقة برّه سطح التصميم ومش داخلة في الحساب`
+                : ' · سطح التصميم بيغطي المنطقة كلها'}
+            </p>
+          )}
 
           {g.bounded ? (
             <p className="hz-hint">

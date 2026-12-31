@@ -109,6 +109,18 @@ export function normalize(raw: any): any {
             refArea: region && region.refArea != null ? String(region.refArea) : "",
             refCut: region && region.refCut != null ? String(region.refCut) : "",
             refFill: region && region.refFill != null ? String(region.refFill) : "",
+            designSurface:
+              region && region.designSurface && Array.isArray(region.designSurface.points) && Array.isArray(region.designSurface.faces)
+                ? {
+                    name: String(region.designSurface.name || "سطح التصميم"),
+                    points: region.designSurface.points
+                      .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)) && Number.isFinite(Number(point.z)))
+                      .map((point) => ({ id: String(point.id ?? ""), e: Number(point.e), n: Number(point.n), z: Number(point.z) })),
+                    faces: region.designSurface.faces
+                      .filter((face) => Array.isArray(face) && face.length === 3)
+                      .map((face) => face.map((id) => Number(id))),
+                  }
+                : null,
           }))
         : [],
       activeRegion: Number.isFinite(Number(saved.activeRegion)) ? Number(saved.activeRegion) : 0
@@ -246,7 +258,13 @@ export function reportModelFrom(norm, projectName, dateLabel) {
               percentOf(region.cut, region.refCut) ? `\u0627\u0644\u062D\u0641\u0631 ${fmt(region.cut, 2)} \u0628\u062F\u0644 ${fmt(Number(region.refCut), 2)} (${percentOf(region.cut, region.refCut)})` : "",
               percentOf(region.fill, region.refFill) ? `\u0627\u0644\u0631\u062F\u0645 ${fmt(region.fill, 2)} \u0628\u062F\u0644 ${fmt(Number(region.refFill), 2)} (${percentOf(region.fill, region.refFill)})` : "",
             ].filter(Boolean);
-            const base = `${region.name} \xB7 TIN \xB7 \u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(region.design, 3)} \u0645 \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0645\xB2${parts.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${parts.join(" \xB7 ")}` : ""}`;
+            const method = region.method === "surface"
+              ? `\u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0633\u0637\u062D \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \xAB${region.surfaceName}\xBB`
+              : `\u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(region.design, 3)} \u0645`;
+            const covered = region.method === "surface" && region.uncovered > 0
+              ? ` \xB7 ${fmt(region.uncovered, 0)} \u0645\xB2 \u0645\u0646 \u0627\u0644\u0645\u0646\u0637\u0642\u0629 \u0628\u0631\u0651\u0647 \u0633\u0637\u062D \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u0648\u0645\u0634 \u062F\u0627\u062E\u0644\u0629 \u0641\u064A \u0627\u0644\u062D\u0633\u0627\u0628`
+              : "";
+            const base = `${region.name} \xB7 TIN \xB7 ${method} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(region.area, 0)} \u0645\xB2${covered}${parts.length ? ` \xB7 \u0645\u0642\u0627\u0631\u0646\u0629 \u0628\u0627\u0644\u0645\u0631\u062C\u0639: ${parts.join(" \xB7 ")}` : ""}`;
             if (region.cut > 0) {
               rows.push({
                 bracket: 1,

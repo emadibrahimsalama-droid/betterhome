@@ -356,6 +356,17 @@ export function gridCalc(data) {
       refArea: region && region.refArea != null ? String(region.refArea) : "",
       refCut: region && region.refCut != null ? String(region.refCut) : "",
       refFill: region && region.refFill != null ? String(region.refFill) : "",
+      designSurface: region && region.designSurface && Array.isArray(region.designSurface.faces) && Array.isArray(region.designSurface.points)
+        ? {
+            name: String(region.designSurface.name || 'سطح التصميم'),
+            points: (region.designSurface.points as any[])
+              .filter((point) => point && Number.isFinite(Number(point.e)) && Number.isFinite(Number(point.n)) && Number.isFinite(Number(point.z)))
+              .map((point) => ({ id: String(point.id ?? ''), e: Number(point.e), n: Number(point.n), z: Number(point.z) })),
+            faces: (region.designSurface.faces as any[])
+              .filter((face) => Array.isArray(face) && face.length === 3)
+              .map((face) => face.map((id) => Number(id))),
+          }
+        : null,
     }))
     .filter((region) => region.points.length >= 3);
   if (!regionDefs.length && boundary.length >= 3) {
@@ -373,7 +384,7 @@ export function gridCalc(data) {
     ? regionVolumes(
         survey,
         faces.length ? faces : null,
-        regionDefs.map((region) => ({ id: region.id, name: region.name, points: region.points, design: region.design })),
+        regionDefs.map((region) => ({ id: region.id, name: region.name, points: region.points, design: region.design, designSurface: region.designSurface })),
       )
     : [];
   const regionTotals = regionResults.length

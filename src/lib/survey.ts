@@ -828,11 +828,18 @@ export function parseLandXml(text: string, reference?: SurveyPoint[]): LandXmlSu
 // A site split into regions, each with its own design level: the plot at -3.00
 // and the mine at -4.80, measured separately and added up, the way Civil 3D
 // reports two volume surfaces.
+export interface DesignSurfaceInput {
+  name: string;
+  points: SurveyPoint[];
+  faces: number[][];
+}
+
 export interface DesignRegion {
   id: string;
   name: string;
   points: BoundaryPoint[];
   design: number;
+  designSurface?: DesignSurfaceInput | null;
 }
 
 export interface RegionResult {
@@ -844,6 +851,10 @@ export interface RegionResult {
   fill: number;
   net: number;
   bounded: boolean;
+  // which comparison the figure came from: a design level or a design surface
+  method: 'level' | 'surface';
+  surfaceName: string;
+  uncovered: number;
 }
 
 export function regionVolumes(
@@ -866,8 +877,37 @@ export function regionVolumes(
     const surface = bounded ? constrainedSurface(points, region.points, faces && faces.length ? faces : null) : null;
     const surfacePoints = surface ? surface.points : points;
     const surfaceTris = surface && surface.triangles.length ? surface.triangles : plain;
+    // the region outline must not stretch the surface past the shots, so the
+    // area counted is the region cut down to the surveyed hull: a corner typed
+    // out in the open is not given a made-up level
+    const hull = convexHull(points);
+    const counted = bounded ? clipPolygonByConvex(region.points, hull) : null;
+    const clip = counted && counted.length >= 3 ? counted : bounded ? region.points : null;
+    const design = region.designSurface && region.designSurface.faces && region.designSurface.faces.length
+      ? region.designSurface
+      : null;
+    if (design) {
+      // the comparison is another surface: overlay the two triangulations
+      const designTris: Tri[] = design.faces
+        .filter((face) => face && face.length === 3 && face.every((id) => id >= 0 && id < design.points.length))
+        .map((face) => ({ a: face[0], b: face[1], c: face[2] }));
+      const between = volumeBetweenSurfaces(surfacePoints, surfaceTris, design.points, designTris, null, clip);
+      return {
+        id: region.id,
+        name: region.name,
+        design: NaN,
+        area: between ? between.area : 0,
+        cut: between ? between.cut : 0,
+        fill: between ? between.fill : 0,
+        net: between ? between.net : 0,
+        bounded: Boolean(clip && clip.length >= 3),
+        method: 'surface' as const,
+        surfaceName: design.name || 'سطح التصميم',
+        uncovered: between ? between.uncovered : 0,
+      };
+    }
     const volume = Number.isFinite(region.design)
-      ? volumeOver(surfacePoints, surfaceTris, region.design, bounded ? region.points : null)
+      ? volumeOver(surfacePoints, surfaceTris, region.design, clip)
       : null;
     return {
       id: region.id,
@@ -878,6 +918,9 @@ export function regionVolumes(
       fill: volume ? volume.fill : 0,
       net: volume ? volume.net : 0,
       bounded: Boolean(volume && volume.bounded),
+      method: 'level' as const,
+      surfaceName: '',
+      uncovered: 0,
     };
   });
 }
@@ -1251,4 +1294,37 @@ export function volumeBetweenSurfaces(
   }
   if (!(area > 0) && !(uncovered > 0)) return null;
   return { area, cut, fill, net: cut - fill, uncovered };
+}
+
+// clip a polygon by a convex polygon (the surveyed hull), keeping the part inside
+export function clipPolygonByConvex(subject: BoundaryPoint[], convex: BoundaryPoint[]): BoundaryPoint[] {
+  if (!convex || convex.length < 3) return subject;
+  // work in a consistent winding so "inside" is the same side every time
+  let area2 = 0;
+  for (let i = 0; i < convex.length; i += 1) {
+    const p = convex[i];
+    const q = convex[(i + 1) % convex.length];
+    area2 += p.e * q.n - q.e * p.n;
+  }
+  const ring = area2 >= 0 ? convex : convex.slice().reverse();
+  let out = subject.map((point) => ({ e: point.e, n: point.n }));
+  for (let i = 0; i < ring.length && out.length; i += 1) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    const side = (point: BoundaryPoint) => (q.e - p.e) * (point.n - p.n) - (q.n - p.n) * (point.e - p.e);
+    const next: BoundaryPoint[] = [];
+    for (let k = 0; k < out.length; k += 1) {
+      const cur = out[k];
+      const nxt = out[(k + 1) % out.length];
+      const sc = side(cur);
+      const sn = side(nxt);
+      if (sc >= -1e-12) next.push(cur);
+      if ((sc > 1e-12 && sn < -1e-12) || (sc < -1e-12 && sn > 1e-12)) {
+        const t = sc / (sc - sn);
+        next.push({ e: cur.e + (nxt.e - cur.e) * t, n: cur.n + (nxt.n - cur.n) * t });
+      }
+    }
+    out = next;
+  }
+  return out;
 }
