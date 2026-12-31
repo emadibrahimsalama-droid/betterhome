@@ -191,6 +191,11 @@ export const INTERLOCK_TILES = [
 ];
 export const INTERLOCK_WASTE = 5;
 export const INTERLOCK_SAND_CM = 5;
+// The paver's own thickness. 6 cm and 8 cm are the two he sells, and they are
+// not the same price, so the thickness rides on the line beside the price and
+// the report names the item by it: "إنترلوك 6 سم".
+export const INTERLOCK_THICKNESS = [6, 8];
+export const INTERLOCK_THICK_CM = 6;
 export function isInterlock(line) {
   return String(line && line.band || "") === "interlock";
 }
@@ -234,6 +239,13 @@ export function interlockSandCm(line) {
 }
 export function interlockSand(line) {
   return interlockArea(line) * interlockSandCm(line) / 100;
+}
+export function interlockThickness(line) {
+  const cm = parseNum(line && line.thk);
+  return Number.isFinite(cm) && cm > 0 ? cm : INTERLOCK_THICK_CM;
+}
+export function interlockThickLabel(line) {
+  return `${fmt(interlockThickness(line), 0)} سم`;
 }
 export const ELEC_BANDS = [
   { id: "lighting", label: "\u0625\u0646\u0627\u0631\u0629", unit: "count" },

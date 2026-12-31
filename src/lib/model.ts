@@ -31,6 +31,7 @@ import {
   interlockSand,
   interlockSandCm,
   interlockTileLabel,
+  interlockThickLabel,
   interlockWaste,
   isInterlock,
   lineLaborCost,
@@ -146,7 +147,7 @@ export function lineTitle(section, line) {
   if (section === "concrete") return concreteElement(line.type).label;
   if (section === "dig") return "\u062D\u0641\u0631";
   if (section === "fill") return fillType(line.type).label;
-  if (section === "finishing") return finishBand(line.band).label;
+  if (section === "finishing") return isInterlock(line) ? `إنترلوك ${interlockThickLabel(line)}` : finishBand(line.band).label;
   return elecBand(line.band).label;
 }
 export function lineDetail(section, line) {
@@ -171,6 +172,7 @@ export function lineDetail(section, line) {
       const pavers = interlockPavers(line);
       if (pavers) parts.push({ t: `· ${fmt(pavers, 0)} بلاطة` });
       parts.push({ t: `· هالك ${fmt(interlockWaste(line), 0)}%` });
+      parts.push({ t: `· سماكة ${interlockThickLabel(line)}` });
       const kerb = interlockKerb(line);
       if (kerb) parts.push({ t: `· بردورات ${fmt(kerb)} م.ط` });
       const sand = interlockSand(line);

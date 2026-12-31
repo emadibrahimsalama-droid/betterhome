@@ -15,7 +15,7 @@
 
 ## Code map
 - `src/lib/survey.ts` — SDR parse, LandXML parse, Delaunay, constrained triangulation (cdt2d), TIN volumes, `regionVolumes`, `volumeBetweenSurfaces`.
-- `src/lib/calc.ts` — `gridCalc`, `sectionSummary`, `settingsOf`, the finishing bands and the interlock helpers (`interlockArea`, `interlockPerM2`, `interlockQty`, `interlockPavers`, `interlockSand`), and `lineMaterialCost` / `lineLaborCost` / `lineCost`.
+- `src/lib/calc.ts` — `gridCalc`, `sectionSummary`, `settingsOf`, the finishing bands and the interlock helpers (`interlockArea`, `interlockPerM2`, `interlockQty`, `interlockPavers`, `interlockSand`, `interlockThickness`, `interlockThickLabel`), and `lineMaterialCost` / `lineLaborCost` / `lineCost`.
 - `src/lib/model.ts` — normalises saved records, builds report rows (`reportModelFrom`), per-line `material` / `labor` / `cost`, and the report stamp (`author`, `signedIn`).
 - `src/lib/report.ts` — PDF (HTML pages rasterised to JPEG, `coverHtml`, `rowHtml`, `buildBlocks`, `paginate`) and Excel (`sheetXml`, `buildXlsx`). The table carries material and labour as their own columns (`COLS`), and the sheet has the matching columns (A–M).
 - `src/data/reports.ts` — `recordReport()` calls `record_report()` and reads back `author`, `created_at`, `signed_in_at`; the PDF and the Excel header print those three.
@@ -37,6 +37,17 @@ Playwright with the system Chrome: `chromium.launch({ executablePath: '/usr/bin/
 ## Applying a migration without retyping it
 Create a scoped personal access token in the Supabase dashboard (Account → Access Tokens: Project scope, both projects, Database → Read and write), keep it in a file, and POST each migration file's contents to
 `https://api.supabase.com/v1/projects/<ref>/database/query` with `Authorization: Bearer <token>`. Verify with a read query after each one, then delete the token. Do not retype SQL into the editor.
+
+## Interlock thickness (built 2026-12-31, migration 0025 applied to both projects)
+- «لأن ده بسعر وده بسعر»: the paver's thickness is part of the line. `thk` sits on the interlock line (6, 8 or typed), `lineTitle` names the item «إنترلوك 6 سم», and the description adds «سماكة 6 سم». The thickness rides through save/reload because the line object is stored as it is.
+- The price stays on the line, so two interlock lines at 6 and at 8 keep their own rates; the grand total adds each line's own material plus labour.
+- `interlock_prices` (org + thickness → price, migration 0025) remembers the last rate used for each thickness, and `interlock_rates()` / `interlock_rate_save()` read and write it. Picking a thickness offers the remembered price; a price he typed is never overwritten, and the figure he finally uses is the one stored.
+- Verified without a session by building the real documents in Chrome from fixed data: two lines (120 m² at 8 cm, 150 ج.م + 10 مصنعية; 60 m² at 6 cm, 120 ج.م) give 20,160 and 7,560, grand total 27,720, and the PDF item column reads «إنترلوك 8 سم» and «إنترلوك 6 سم».
+
+## Warehouse report fixes (migration 0026 applied to both projects)
+- The movement row printed the recorder's email; `warehouse_daily_report()` now resolves `created_by_name` from `profiles.full_name` and the PDF, the Excel and the sheet's `سجلها` column print the name, falling back to the address only when no name exists. The screen's movement row still shows the address, because `profiles` is readable own-row only; showing the name there needs an RPC.
+- «فروق في الجرد» counted every count that was not zero instead of every count that disagreed with the ledger; it now counts the disagreement.
+- `sheetXml(rows, widths, { print: true })` writes `pageSetUpPr fitToPage`, `printOptions`, page margins and `pageSetup fitToWidth="1" fitToHeight="0"` in landscape, so the warehouse workbook prints one page wide per sheet (3 pages instead of 9). The takeoff workbook is deliberately left alone: its grid sheet is far too wide to fit one page.
 
 ## Open work
 1. A live pass on the warehouse screen with the deployed build: a test item and movement, an image permit and a PDF permit, a count with a deliberate variance, a report edit request approved as the owner, then remove the test data.

@@ -119,7 +119,7 @@ function moveRow(move: DailyReportMovement): string {
           ${move.engineer ? ` · استلم: ${esc(move.engineer)}` : ''}
           ${move.place ? ` · مكان الصرف: ${esc(move.place)}` : ''}
           ${move.supplier ? ` · المورد: ${esc(move.supplier)}` : ''}
-          · سجّلها: ${esc(move.created_by_email || '—')}
+          · سجّلها: ${esc(move.created_by_name || move.created_by_email || '—')}
         </div>
         ${move.note ? `<div style="color:#6b625c">${esc(move.note)}</div>` : ''}
         ${move.void_reason ? `<div style="color:#a3432a">سبب الإلغاء: ${esc(move.void_reason)}</div>` : ''}
@@ -268,7 +268,7 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
       { v: move.supplier || '' },
       { v: move.occurred_on },
       { v: timeText(move.created_at) },
-      { v: move.created_by_email || '' },
+      { v: move.created_by_name || move.created_by_email || '' },
       { v: move.note || (move.void_reason ? `سبب الإلغاء: ${move.void_reason}` : '') },
       { v: (permitsByMovement.get(move.id) || []).map((permit) => permit.file_name).join(' · ') },
     ]);
@@ -293,9 +293,9 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
   });
   if (!(report.permits || []).length) permitRows.push([{ v: 'مفيش أذون مرفقة على حركات اليوم.' }]);
 
-  const sheet1 = sheetXml(balanceRows, [28, 10, 12, 12, 12, 14, 14, 12, 12, 12, 26], { freeze: 5 });
-  const sheet2 = sheetXml(moveRows, [28, 10, 10, 12, 20, 24, 18, 12, 10, 26, 26, 30], { freeze: 3 });
-  const sheet3 = sheetXml(permitRows, [28, 10, 12, 10, 12, 10, 40], { freeze: 3 });
+  const sheet1 = sheetXml(balanceRows, [28, 10, 12, 12, 12, 14, 14, 12, 12, 12, 26], { freeze: 5, print: true });
+  const sheet2 = sheetXml(moveRows, [28, 10, 10, 12, 20, 24, 18, 12, 10, 26, 26, 30], { freeze: 3, print: true });
+  const sheet3 = sheetXml(permitRows, [28, 10, 12, 10, 12, 10, 40], { freeze: 3, print: true });
   const files = [
     {
       name: '[Content_Types].xml',

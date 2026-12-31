@@ -447,8 +447,13 @@ export function sheetXml(rows, widths, options: any = {}) {
   const filter = options.filter ? `<autoFilter ref="${options.filter}"/>` : "";
   const drawing = options.drawing === false ? "" : '<drawing r:id="rId1"/>';
   const selected = options.selected === false ? "" : ' tabSelected="1"';
+  // a sheet that is meant to be printed is fitted to one page wide instead of
+  // spilling its last columns onto a second page
+  const fit = options.print
+    ? `<printOptions horizontalCentered="1"/><pageMargins left="0.25" right="0.25" top="0.4" bottom="0.45" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="${options.landscape === false ? "portrait" : "landscape"}" fitToWidth="1" fitToHeight="0"/>`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView rightToLeft="1"${selected} workbookViewId="0">${freeze}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData>${filter}${drawing}</worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${options.print ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''}<sheetViews><sheetView rightToLeft="1"${selected} workbookViewId="0">${freeze}</sheetView></sheetViews><cols>${cols}</cols><sheetData>${body}</sheetData>${filter}${fit}${drawing}</worksheet>`;
 }
 export function logoBytes(dataUri) {
   const comma = String(dataUri || "").indexOf(",");

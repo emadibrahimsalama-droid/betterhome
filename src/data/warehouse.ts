@@ -138,6 +138,7 @@ export interface DailyReportMovement {
   occurred_on: string;
   created_at: string;
   created_by_email: string | null;
+  created_by_name: string | null;
   void_reason: string | null;
 }
 
