@@ -34,6 +34,7 @@ export interface WarehouseMovement {
   occurred_on: string;
   created_at: string;
   created_by_email: string | null;
+  created_by_name: string | null;
   void_of: string | null;
   void_reason: string | null;
   voided: boolean;
@@ -50,8 +51,10 @@ export interface WarehouseRequest {
   proposed: Record<string, unknown>;
   status: 'pending' | 'approved' | 'rejected';
   created_by_email: string | null;
+  created_by_name: string | null;
   created_at: string;
   decided_by_email: string | null;
+  decided_by_name: string | null;
   decided_at: string | null;
   decision_note: string | null;
   item: string;

@@ -266,7 +266,7 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                 </div>
                 <div className="hz-wh-move-meta">
                   <span>الحركة: {KIND_LABEL[request.kind]} · {dayText(request.occurred_on)}</span>
-                  <span>اللي طلبها: {request.created_by_email || '—'}</span>
+                  <span>اللي طلبها: {request.created_by_name || request.created_by_email || '—'}</span>
                   <span>{timeText(request.created_at)}</span>
                 </div>
                 <p className="hz-wh-move-note">السبب: {request.reason}</p>
@@ -445,7 +445,7 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                   {row.engineer && <span>استلم: {row.engineer}</span>}
                   {row.place && <span>مكان الصرف: {row.place}</span>}
                   {row.supplier && <span>المورد: {row.supplier}</span>}
-                  <span>سجّلها: {row.created_by_email || '—'}</span>
+                  <span>سجّلها: {row.created_by_name || row.created_by_email || '—'}</span>
                 </div>
                 {row.note && <p className="hz-wh-move-note">{row.note}</p>}
                 <div className="hz-wh-permits">
