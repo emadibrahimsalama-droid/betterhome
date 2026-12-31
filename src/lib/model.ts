@@ -19,6 +19,12 @@ import {
   grandTotal,
   isPile,
   pileType,
+  pileParts,
+  pilePartRate,
+  pilePartQty,
+  pilePartUnit,
+  pilePartsCost,
+  pileUnitPrice,
   pileDiaCm,
   pileDepth,
   pileVol,
@@ -169,7 +175,10 @@ export function lineDetail(section, line) {
     parts.push({ t: `${Number(line.count) || 0} \xD7 \u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645 \xD7 ${fmt(pileDepth(line))} \u0645 \u0639\u0645\u0642`, ltr: true });
     parts.push({ t: "\xB7" });
     parts.push({ t: `${fmt(pileVol(line))} \u0645\xB3 \u0623\u0633\u0637\u0648\u0627\u0646\u0629`, ltr: false });
-    if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(line.price) + " \u062C.\u0645" });
+    const partLines = pileParts(line.pile).filter((part) => pilePartRate(line, part) > 0);
+    if (partLines.length) {
+      parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(pileUnitPrice(line)) + " \u062C.\u0645 \u0645\u0646 \u0645\u0643\u0648\u0646\u0627\u062A\u0647" });
+    } else if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(line.price) + " \u062C.\u0645" });
     if (lineLaborRate("concrete", line)) parts.push({ t: "\u0645\u0635\u0646\u0639\u064A\u0629 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 " + fmt(line.labor) + " \u062C.\u0645" });
   } else if (section === "concrete" && concreteElement(line.type).id === "hawait_sand") {
     // the retaining wall is length, height and thickness, named in that order
@@ -327,6 +336,24 @@ export function rowDims(sectionId: string, line: any) {
     hgt: null,
     size: metre ? sizeLabel(line) || null : null
   };
+}
+
+// «الخازوق مش سعر واحد»: the components that make its price, printed under the
+// section so the reader can check every operation on its own.
+export function pileBreakdownNotes(section, data) {
+  if (section !== "concrete") return [];
+  const notes = [];
+  (data && data.brackets || []).forEach((bracket) => {
+    (bracket && bracket.lines || []).forEach((line) => {
+      if (!isPile(line)) return;
+      const parts = pileParts(line.pile).filter((part) => pilePartRate(line, part) > 0);
+      if (!parts.length) return;
+      const label = `${pileType(line.pile).label} ${Number(line.count) || 0} \u00D7 \u2300 ${fmt(pileDiaCm(line), 0)} \u0633\u0645 \u00D7 ${fmt(pileDepth(line))} \u0645`;
+      const body = parts.map((part) => `${part.label} ${fmt(pilePartRate(line, part))} \u00D7 ${fmt(pilePartQty(line, part))} = ${fmt(pilePartRate(line, part) * pilePartQty(line, part))}`).join(" \xB7 ");
+      notes.push(`${label}: ${body} \xB7 \u0633\u0639\u0631 \u0627\u0644\u062E\u0627\u0632\u0648\u0642 ${fmt(pileUnitPrice(line))} \u062C.\u0645`);
+    });
+  });
+  return notes;
 }
 
 export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?: string; signedIn?: string }) {
@@ -609,7 +636,7 @@ export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?:
       title: item.title,
       summary: partsText(sectionHeadline(item.id, part)),
       subtotal: part.cost > 0 ? part.cost : null,
-      notes: sectionNotes(item.id, part),
+      notes: sectionNotes(item.id, part).concat(pileBreakdownNotes(item.id, data2)),
       rows,
       groups
     };

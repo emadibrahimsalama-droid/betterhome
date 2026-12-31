@@ -156,8 +156,8 @@ export function concreteVol(line) {
 // own price. The list is data: a third type is one line here, and the price
 // table takes it without a migration.
 export const PILE_TYPES = [
-  { id: "concrete", label: "خوازيق خرسانية" },
-  { id: "bentonite", label: "خوازيق بنتونايت" }
+  { id: "bentonite", label: "خوازيق بنتونايت" },
+  { id: "concrete", label: "خوازيق خرسانية" }
 ];
 export function pileType(id) {
   return PILE_TYPES.find((item) => item.id === id) || PILE_TYPES[0];
@@ -175,6 +175,56 @@ export function pileDiaCm(line) {
 export function pileDepth(line) {
   const v = Number(line && line.len);
   return Number.isFinite(v) && v > 0 ? v : 0;
+}
+// A pile is not one price: it is a set of operations, and every pile has the
+// same ones — drilling, a temporary casing, a reinforcement cage, the concrete,
+// carrying the spoil away, and breaking the head back to level. A bentonite
+// pile adds one line of its own: the bentonite material itself. Each component
+// carries its own rate on its own basis — the pile, the metre of depth, or the
+// cubic metre of pile — and the pile's price is their sum. The list is data:
+// change a label, add a component, or give it another type here, and the form,
+// the line, the report and the sheet all follow.
+export const PILE_PARTS = [
+  { id: "bentonite", label: "بنتونايت", unit: "m3", types: ["bentonite"] },
+  { id: "drill", label: "حفر", unit: "m", types: ["bentonite", "concrete"] },
+  { id: "casing", label: "كاسينج مؤقت", unit: "m", types: ["bentonite", "concrete"] },
+  { id: "cage", label: "قفص حديد التسليح", unit: "pile", types: ["bentonite", "concrete"] },
+  { id: "tremie", label: "صب الخرسانة بالترمبة", unit: "m3", types: ["bentonite", "concrete"] },
+  { id: "disposal", label: "التخلص من نواتج الحفر والمخلفات", unit: "m3", types: ["bentonite", "concrete"] },
+  { id: "head", label: "تكييش رأس الخازوق وقطع الزيادة", unit: "pile", types: ["bentonite", "concrete"] }
+];
+export function pileParts(type) {
+  const id = pileTypeId(type);
+  return PILE_PARTS.filter((part) => (part.types || []).indexOf(id) !== -1);
+}
+export function pilePartUnit(part) {
+  return part && part.unit === "m" ? "\u0645.\u0637" : part && part.unit === "m3" ? "\u0645\xB3" : "\u062E\u0627\u0632\u0648\u0642";
+}
+// how much of a component one pile takes: one pile, its depth in metres, or
+// its own cubic metres
+export function pilePartQty(line, part) {
+  const count = Number(line && line.count) || 0;
+  if (part && part.unit === "m") return pileDepth(line);
+  if (part && part.unit === "m3") return count > 0 ? pileVol(line) / count : 0;
+  return 1;
+}
+export function pilePartRate(line, part) {
+  const raw = line && line.parts && line.parts[part.id];
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+export function pilePartsCost(line) {
+  let total = 0;
+  pileParts(line && line.pile).forEach((part) => {
+    total += pilePartRate(line, part) * pilePartQty(line, part);
+  });
+  return total;
+}
+// the price of one pile: the components when any of them is priced, otherwise
+// the single price he typed
+export function pileUnitPrice(line) {
+  const parts = pilePartsCost(line);
+  return parts > 0 ? parts : priceNum(line.price);
 }
 export function pileVol(line) {
   const d = pileDiaCm(line) / 100;
@@ -413,7 +463,7 @@ export function lineMaterialCost(section, line, s) {
   if (section === "concrete" && isPile(line)) {
     // the pile's own price is per pile; with no price of its own its concrete is
     // priced at the section's cubic-metre rate like the rest of the pour
-    const own = priceNum(line.price);
+    const own = pileUnitPrice(line);
     if (own) return (Number(line.count) || 0) * own;
     const volume = concreteBuy(line, s);
     return s.price ? volume * s.price : null;
@@ -458,7 +508,7 @@ export function bracketTotals(section, bracket, s) {
   lines.forEach((line) => {
     qty += section === "concrete" ? concreteBuy(line, s) : lineQty(section, line, s);
     if (section === "concrete") {
-      const own = priceNum(line.price);
+      const own = isPile(line) ? pileUnitPrice(line) : priceNum(line.price);
       if (own) {
         const volume = concreteBuy(line, s);
         ownQty += volume;
@@ -487,7 +537,9 @@ export function bracketTotals(section, bracket, s) {
       }
     });
     cost = ownCost + (s.price ? rest * s.price : 0) + (s.labor ? Math.max(cutQty - ownLaborQty, 0) * s.labor : 0) + ownLaborCost;
-    priced = s.price || s.labor ? lines.length : lines.filter((line) => priceNum(line.price) || lineLaborRate("concrete", line)).length;
+    priced = s.price || s.labor
+      ? lines.length
+      : lines.filter((line) => (isPile(line) ? pileUnitPrice(line) : priceNum(line.price)) || lineLaborRate("concrete", line)).length;
   }
   if (section !== "concrete" && (s.labor || s.laborCount)) {
     let qtyN = 0;
@@ -871,7 +923,7 @@ export function sectionSummary(section, data) {
     let pricedLines = 0;
     brackets.forEach((bracket) => {
       (bracket && bracket.lines || []).forEach((line) => {
-        const own = priceNum(line.price);
+        const own = isPile(line) ? pileUnitPrice(line) : priceNum(line.price);
         const rate = lineLaborRate("concrete", line);
         if (!own && !rate) return;
         pricedLines += 1;
