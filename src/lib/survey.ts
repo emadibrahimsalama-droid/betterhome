@@ -1,3 +1,4 @@
+import cdt2d from 'cdt2d';
 // SDR survey import and the grid budget it feeds.
 //
 // A survey file from a total station (SDR33) lists the measured points: an id,
@@ -851,16 +852,22 @@ export function regionVolumes(
   regions: DesignRegion[],
 ): RegionResult[] {
   if (!points || points.length < 3 || !regions || !regions.length) return [];
-  const triangles: Tri[] = faces && faces.length
+  const plain: Tri[] = faces && faces.length
     ? faces
         .filter((face) => face && face.length === 3)
         .map((face) => ({ a: face[0], b: face[1], c: face[2] }))
         .filter((tri) => tri.a >= 0 && tri.b >= 0 && tri.c >= 0 && tri.a < points.length && tri.b < points.length && tri.c < points.length)
     : delaunay(points);
-  if (!triangles.length) return [];
+  if (!plain.length) return [];
   return regions.map((region) => {
+    // the region's outline is a breakline: it is forced into the triangulation,
+    // so the surface does not ramp across the plot line
+    const bounded = region.points && region.points.length >= 3;
+    const surface = bounded ? constrainedSurface(points, region.points, faces && faces.length ? faces : null) : null;
+    const surfacePoints = surface ? surface.points : points;
+    const surfaceTris = surface && surface.triangles.length ? surface.triangles : plain;
     const volume = Number.isFinite(region.design)
-      ? volumeOver(points, triangles, region.design, region.points && region.points.length >= 3 ? region.points : null)
+      ? volumeOver(surfacePoints, surfaceTris, region.design, bounded ? region.points : null)
       : null;
     return {
       id: region.id,
@@ -873,4 +880,242 @@ export function regionVolumes(
       bounded: Boolean(volume && volume.bounded),
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Constrained triangulation (breaklines).
+//
+// Plain Delaunay joins the nearest points whatever lies between them, so it
+// happily spans an embankment edge or the plot line with a long triangle and
+// ramps the surface across a fold that is really a step. A breakline is an edge
+// the surface must follow: its corners go in as points, and the edge is forced
+// into the triangulation by flipping the edges that cross it. When a crossing
+// edge cannot be flipped, the crossing is split and the new point inserted, so
+// the edge always gets recovered.
+
+function edgeKey(a: number, b: number): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function hasEdge(triangles: Tri[], a: number, b: number): boolean {
+  const key = edgeKey(a, b);
+  for (const tri of triangles) {
+    const ids = [tri.a, tri.b, tri.c];
+    for (let i = 0; i < 3; i += 1) {
+      if (edgeKey(ids[i], ids[(i + 1) % 3]) === key) return true;
+    }
+  }
+  return false;
+}
+
+// insert a point into a triangulation by removing the triangles whose
+// circumcircle holds it and re-filling the hole
+function insertPoint(points: SurveyPoint[], triangles: Tri[], point: SurveyPoint): Tri[] {
+  const index = points.length;
+  points.push(point);
+  const inside: Tri[] = [];
+  const keep: Tri[] = [];
+  for (const tri of triangles) {
+    const circle = circumcircle(points[tri.a], points[tri.b], points[tri.c]);
+    const hit = circle ? (point.e - circle.x) ** 2 + (point.n - circle.y) ** 2 <= circle.r2 + 1e-9 : false;
+    (hit ? inside : keep).push(tri);
+  }
+  if (!inside.length) {
+    // the point sits exactly on an existing edge or vertex, where no circumcircle
+    // test fires: split the triangle that holds it instead of dropping it
+    for (const tri of triangles) {
+      const a = points[tri.a];
+      const b = points[tri.b];
+      const c = points[tri.c];
+      const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+      if (Math.abs(det) < 1e-12) continue;
+      const l1 = ((b.n - c.n) * (point.e - c.e) + (c.e - b.e) * (point.n - c.n)) / det;
+      const l2 = ((c.n - a.n) * (point.e - c.e) + (a.e - c.e) * (point.n - c.n)) / det;
+      const l3 = 1 - l1 - l2;
+      if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue;
+      const rest = triangles.filter((candidate) => candidate !== tri);
+      return rest.concat([
+        { a: tri.a, b: tri.b, c: index },
+        { a: tri.b, b: tri.c, c: index },
+        { a: tri.c, b: tri.a, c: index },
+      ]);
+    }
+    return triangles;
+  }
+  const edges: Array<[number, number]> = [];
+  for (const tri of inside) edges.push([tri.a, tri.b], [tri.b, tri.c], [tri.c, tri.a]);
+  const boundary: Array<[number, number]> = [];
+  for (let i = 0; i < edges.length; i += 1) {
+    const [u, v] = edges[i];
+    let shared = false;
+    for (let j = 0; j < edges.length; j += 1) {
+      if (j === i) continue;
+      const [x, y] = edges[j];
+      if ((x === u && y === v) || (x === v && y === u)) {
+        shared = true;
+        break;
+      }
+    }
+    if (!shared) boundary.push([u, v]);
+  }
+  return keep.concat(boundary.map(([u, v]) => ({ a: u, b: v, c: index })));
+}
+
+function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
+  const side = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const d1 = side(ax, ay, bx, by, cx, cy);
+  const d2 = side(ax, ay, bx, by, dx, dy);
+  const d3 = side(cx, cy, dx, dy, ax, ay);
+  const d4 = side(cx, cy, dx, dy, bx, by);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+
+// force one edge into the triangulation
+function recoverEdge(points: SurveyPoint[], triangles: Tri[], a: number, b: number, locked: Set<string>): { triangles: Tri[]; ok: boolean } {
+  let current = triangles;
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    if (hasEdge(current, a, b)) return { triangles: current, ok: true };
+    // the first edge that crosses the segment and may be flipped
+    let flipped = false;
+    for (const tri of current) {
+      const ids = [tri.a, tri.b, tri.c];
+      for (let i = 0; i < 3; i += 1) {
+        const u = ids[i];
+        const v = ids[(i + 1) % 3];
+        if (u === a || u === b || v === a || v === b) continue;
+        if (locked.has(edgeKey(u, v))) continue;
+        if (!segmentsCross(points[a].e, points[a].n, points[b].e, points[b].n, points[u].e, points[u].n, points[v].e, points[v].n)) continue;
+        // the other triangle on this edge
+        const other = current.find(
+          (candidate) =>
+            candidate !== tri &&
+            [candidate.a, candidate.b, candidate.c].includes(u) &&
+            [candidate.a, candidate.b, candidate.c].includes(v),
+        );
+        if (!other) continue;
+        const opposite = [other.a, other.b, other.c].find((id) => id !== u && id !== v);
+        if (opposite === undefined) continue;
+        const p = points[u];
+        const q = points[v];
+        const sIndex = ids[(i + 2) % 3];
+        const r = points[opposite];
+        const s = points[sIndex];
+        // only a convex quad may be flipped, or the new triangles fold over
+        const sideOf = (p1: SurveyPoint, p2: SurveyPoint, p3: SurveyPoint) => (p2.e - p1.e) * (p3.n - p1.n) - (p2.n - p1.n) * (p3.e - p1.e);
+        if (sideOf(p, q, r) * sideOf(p, q, s) >= 0) continue;
+        const next: Tri[] = current.filter((candidate) => candidate !== tri && candidate !== other);
+        next.push({ a: opposite, b: sIndex, c: u }, { a: sIndex, b: opposite, c: v });
+        current = next;
+        flipped = true;
+        break;
+      }
+      if (flipped) break;
+    }
+    if (flipped) continue;
+    // nothing flippable: split the crossing edge and try again
+    let split = false;
+    for (const tri of current) {
+      const ids = [tri.a, tri.b, tri.c];
+      for (let i = 0; i < 3; i += 1) {
+        const u = ids[i];
+        const v = ids[(i + 1) % 3];
+        if (locked.has(edgeKey(u, v))) continue;
+        if (!segmentsCross(points[a].e, points[a].n, points[b].e, points[b].n, points[u].e, points[u].n, points[v].e, points[v].n)) continue;
+        const mid: SurveyPoint = {
+          id: `__c${points.length}`,
+          e: (points[u].e + points[v].e) / 2,
+          n: (points[u].n + points[v].n) / 2,
+          z: (points[u].z + points[v].z) / 2,
+        };
+        current = insertPoint(points, current, mid);
+        split = true;
+        break;
+      }
+      if (split) break;
+    }
+    if (!split) return { triangles: current, ok: false };
+  }
+  return { triangles: current, ok: hasEdge(current, a, b) };
+}
+
+export interface ConstrainedSurface {
+  points: SurveyPoint[];
+  triangles: Tri[];
+  failed: number;
+}
+
+// The surface with a region's outline forced into it.
+//
+// A plain Delaunay joins the nearest points whatever lies between them, so it
+// spans the plot line with long triangles and ramps the ground across a fold
+// that is really a step. cdt2d builds a constrained Delaunay triangulation: the
+// outline goes in as its edge list, the survey points as the point list, and the
+// triangles it returns cannot cross those edges. Its corners are added as points
+// first, with their level read off the surface underneath, so the surface passes
+// through them.
+export function constrainedSurface(
+  points: SurveyPoint[],
+  outline: BoundaryPoint[],
+  faces?: number[][] | null,
+): ConstrainedSurface {
+  const work: SurveyPoint[] = points.map((point) => ({ ...point }));
+  const corners: number[] = [];
+  const base = faces && faces.length
+    ? faces
+        .filter((face) => face && face.length === 3)
+        .map((face) => ({ a: face[0], b: face[1], c: face[2] }))
+    : delaunay(work);
+
+  for (const corner of outline || []) {
+    const existing = work.findIndex((point) => Math.abs(point.e - corner.e) < 1e-6 && Math.abs(point.n - corner.n) < 1e-6);
+    if (existing >= 0) {
+      corners.push(existing);
+      continue;
+    }
+    const level = surfaceLevel(work, base, corner.e, corner.n);
+    corners.push(work.length);
+    work.push({ id: `__b${work.length}`, e: corner.e, n: corner.n, z: level });
+  }
+  if (corners.length < 3) return { points: work, triangles: base, failed: 0 };
+
+  const coords = work.map((point) => [point.e, point.n]);
+  const edges: Array<[number, number]> = [];
+  for (let i = 0; i < corners.length; i += 1) edges.push([corners[i], corners[(i + 1) % corners.length]]);
+  let triangles: Tri[] = [];
+  try {
+    const result = cdt2d(coords, edges, { exterior: true }) as number[][];
+    triangles = result.map((face) => ({ a: face[0], b: face[1], c: face[2] }));
+  } catch (error) {
+    // a self-crossing outline cannot be constrained: fall back to the plain
+    // surface and say so rather than returning a mesh that cannot be trusted
+    return { points: work, triangles: base, failed: edges.length };
+  }
+  if (!triangles.length) return { points: work, triangles: base, failed: edges.length };
+  return { points: work, triangles, failed: 0 };
+}
+
+// the level of the triangulated surface at a point, by the triangle that holds it
+function surfaceLevel(points: SurveyPoint[], triangles: Tri[], e: number, n: number): number {
+  for (const tri of triangles) {
+    const a = points[tri.a];
+    const b = points[tri.b];
+    const c = points[tri.c];
+    const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+    if (Math.abs(det) < 1e-12) continue;
+    const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+    const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+    const l3 = 1 - l1 - l2;
+    if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) return l1 * a.z + l2 * b.z + l3 * c.z;
+  }
+  let best = points[0];
+  let bestDistance = Infinity;
+  for (const point of points) {
+    const distance = (point.e - e) ** 2 + (point.n - n) ** 2;
+    if (distance < bestDistance) {
+      best = point;
+      bestDistance = distance;
+    }
+  }
+  return best ? best.z : 0;
 }
