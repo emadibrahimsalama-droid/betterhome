@@ -8,7 +8,7 @@
 //    a new deploy lands in the cache and shows on the open after that
 //  - built assets carry a content hash in their filename, so caching them by
 //    URL can never mix two builds
-const VERSION = 'hasr-shamel-v3';
+const VERSION = 'hasr-shamel-v4';
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 const SHELL_URL = './index.html';
@@ -40,15 +40,26 @@ self.addEventListener('fetch', (event) => {
   if (isSupabase(url)) return; // straight to the network, untouched
 
   if (request.mode === 'navigate') {
+    // network first: a phone that already has an old shell must still get the
+    // new build on its next open. The cache is the fallback, not the source.
     event.respondWith(
       (async () => {
         const cache = await caches.open(SHELL);
-        const cached = await cache.match(SHELL_URL);
-        const network = fetch(request)
-          .then((response) => {
-            if (response && response.ok) cache.put(SHELL_URL, response.clone()).catch(() => {});
+        try {
+          const response = await fetch(request, { cache: 'no-store' });
+          if (response && response.ok) {
+            await cache.put(SHELL_URL, response.clone());
             return response;
-          })
+          }
+        } catch {
+          /* offline: fall through to the cached shell */
+        }
+        return (await cache.match(SHELL_URL)) || fetch(request);
+      })(),
+    );
+    return;
+  }
+)
           .catch(() => null);
         if (cached) {
           // Paint from the cache now; the fetch above refreshes it for next time.
