@@ -1119,3 +1119,136 @@ function surfaceLevel(points: SurveyPoint[], triangles: Tri[], e: number, n: num
   }
   return best ? best.z : 0;
 }
+
+// ---------------------------------------------------------------------------
+// Volume between two surfaces.
+//
+// A flat design plane is one surface of a pair, and treating it as a special
+// case hides the general problem. Here both sides are surfaces: the base TIN and
+// a design TIN. Over one triangle of the base the base is a plane; inside one
+// triangle of the design the design is a plane too. So each base triangle is cut
+// by the boundary and then by the design triangles that overlap it, and every
+// piece left has two planes over it: its volume is the piece's area times the
+// difference of the two planes at the piece's centroid. Nothing is sampled.
+
+function triangleBox(points: SurveyPoint[], tri: Tri) {
+  const a = points[tri.a];
+  const b = points[tri.b];
+  const c = points[tri.c];
+  return {
+    minE: Math.min(a.e, b.e, c.e),
+    maxE: Math.max(a.e, b.e, c.e),
+    minN: Math.min(a.n, b.n, c.n),
+    maxN: Math.max(a.n, b.n, c.n),
+  };
+}
+
+function planeAt(points: SurveyPoint[], tri: Tri, e: number, n: number): number | null {
+  const a = points[tri.a];
+  const b = points[tri.b];
+  const c = points[tri.c];
+  const det = (b.n - c.n) * (a.e - c.e) + (c.e - b.e) * (a.n - c.n);
+  if (Math.abs(det) < 1e-12) return null;
+  const l1 = ((b.n - c.n) * (e - c.e) + (c.e - b.e) * (n - c.n)) / det;
+  const l2 = ((c.n - a.n) * (e - c.e) + (a.e - c.e) * (n - c.n)) / det;
+  return l1 * a.z + l2 * b.z + (1 - l1 - l2) * c.z;
+}
+
+function clipToPolygon(poly: BoundaryPoint[], a: SurveyPoint, b: SurveyPoint, c: SurveyPoint): BoundaryPoint[] {
+  const ccw = (b.e - a.e) * (c.n - a.n) - (b.n - a.n) * (c.e - a.e) > 0;
+  const clip = ccw ? [a, b, c] : [a, c, b];
+  let out = poly;
+  for (let i = 0; i < 3 && out.length > 0; i += 1) {
+    const p = clip[i];
+    const q = clip[(i + 1) % 3];
+    const side = (point: BoundaryPoint) => (q.e - p.e) * (point.n - p.n) - (q.n - p.n) * (point.e - p.e);
+    const next: BoundaryPoint[] = [];
+    for (let k = 0; k < out.length; k += 1) {
+      const cur = out[k];
+      const nxt = out[(k + 1) % out.length];
+      const sc = side(cur);
+      const sn = side(nxt);
+      if (sc >= -1e-12) next.push(cur);
+      if ((sc > 1e-12 && sn < -1e-12) || (sc < -1e-12 && sn > 1e-12)) {
+        const t = sc / (sc - sn);
+        next.push({ e: cur.e + (nxt.e - cur.e) * t, n: cur.n + (nxt.n - cur.n) * t });
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+export interface BetweenResult {
+  area: number;
+  cut: number;
+  fill: number;
+  net: number;
+  uncovered: number;
+}
+
+export function volumeBetweenSurfaces(
+  basePoints: SurveyPoint[],
+  baseTris: Tri[],
+  designPoints: SurveyPoint[] | null,
+  designTris: Tri[] | null,
+  designLevel: number | null,
+  boundary?: BoundaryPoint[] | null,
+): BetweenResult | null {
+  if (!basePoints || !baseTris.length) return null;
+  const design = designPoints && designTris && designTris.length ? designTris.map((tri) => ({ tri, box: triangleBox(designPoints, tri) })) : null;
+  const bound = boundary && boundary.length >= 3 ? boundary : null;
+  let area = 0;
+  let cut = 0;
+  let fill = 0;
+  let uncovered = 0;
+  for (const tri of baseTris) {
+    const a = basePoints[tri.a];
+    const b = basePoints[tri.b];
+    const c = basePoints[tri.c];
+    const start: BoundaryPoint[] = bound ? bound.map((p) => ({ e: p.e, n: p.n })) : [a, b, c].map((p) => ({ e: p.e, n: p.n }));
+    const pieces: BoundaryPoint[][] = [];
+    if (!design) {
+      pieces.push(bound ? clipToTriangle(start, a, b, c) : start);
+    } else {
+      const box = triangleBox(basePoints, tri);
+      for (const item of design) {
+        const d = item.box;
+        if (d.maxE < box.minE - 1e-9 || d.minE > box.maxE + 1e-9 || d.maxN < box.minN - 1e-9 || d.minN > box.maxN + 1e-9) continue;
+        const clipped = clipToTriangle(start, a, b, c);
+        if (clipped.length < 3) continue;
+        const piece = clipToPolygon(clipped, designPoints![item.tri.a], designPoints![item.tri.b], designPoints![item.tri.c]);
+        if (piece.length >= 3) pieces.push(piece);
+      }
+    }
+    for (const piece of pieces) {
+      const m = polygonMoments(piece);
+      if (!(m.area > 1e-9)) continue;
+      const baseLevel = planeAt(basePoints, tri, m.e, m.n);
+      if (baseLevel === null) continue;
+      let designHere: number | null = designLevel;
+      if (design) {
+        designHere = null;
+        for (const item of design) {
+          const d = item.box;
+          if (m.e < d.minE - 1e-9 || m.e > d.maxE + 1e-9 || m.n < d.minN - 1e-9 || m.n > d.maxN + 1e-9) continue;
+          const level = planeAt(designPoints!, item.tri, m.e, m.n);
+          if (level !== null) {
+            designHere = level;
+            break;
+          }
+        }
+      }
+      if (designHere === null || !Number.isFinite(designHere)) {
+        uncovered += m.area;
+        continue;
+      }
+      const depth = baseLevel - designHere;
+      area += m.area;
+      if (depth > 0) cut += depth * m.area;
+      else fill += -depth * m.area;
+    }
+  }
+  if (!(area > 0) && !(uncovered > 0)) return null;
+  return { area, cut, fill, net: cut - fill, uncovered };
+}
