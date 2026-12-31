@@ -1178,3 +1178,17 @@ body {
   font: inherit;
   cursor: pointer;
 }
+
+/* material and labour of a finishing line, kept apart from the total */
+.hz-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #5c5550;
+}
+.hz-split b {
+  font-weight: 600;
+  color: #1c1917;
+}

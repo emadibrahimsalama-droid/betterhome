@@ -44,13 +44,18 @@ export function money2(value) {
   if (value === null || value === void 0) return "";
   return num(value, 0);
 }
+// Material and labour are two columns of their own: a finishing line can carry
+// a مصنعية rate per unit, and the reader of the report has to see what is
+// material and what is labour before the total.
 export const COLS = [
-  { key: "item", label: "\u0627\u0644\u0628\u0646\u062F", width: 150, align: "start" },
-  { key: "desc", label: "\u0627\u0644\u0648\u0635\u0641", width: 236, align: "start" },
-  { key: "qty", label: "\u0627\u0644\u0643\u0645\u064A\u0629", width: 74, align: "end" },
-  { key: "unit", label: "\u0627\u0644\u0648\u062D\u062F\u0629", width: 56, align: "center" },
-  { key: "price", label: "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629", width: 94, align: "end" },
-  { key: "cost", label: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", width: 104, align: "end" }
+  { key: "item", label: "\u0627\u0644\u0628\u0646\u062F", width: 112, align: "start" },
+  { key: "desc", label: "\u0627\u0644\u0648\u0635\u0641", width: 176, align: "start" },
+  { key: "qty", label: "\u0627\u0644\u0643\u0645\u064A\u0629", width: 60, align: "end" },
+  { key: "unit", label: "\u0627\u0644\u0648\u062D\u062F\u0629", width: 44, align: "center" },
+  { key: "price", label: "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629", width: 68, align: "end" },
+  { key: "material", label: "\u0627\u0644\u0645\u0648\u0627\u062F", width: 74, align: "end" },
+  { key: "labor", label: "\u0627\u0644\u0645\u0635\u0646\u0639\u064A\u0629", width: 74, align: "end" },
+  { key: "cost", label: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", width: 106, align: "end" }
 ];
 export const CELL = "padding:7px 8px;border-bottom:1px solid #e6e1dc;font-size:11px;line-height:16px;";
 export const HEAD = "padding:8px;background:#f4efea;border-bottom:1px solid #d8d0c8;font-size:11px;font-weight:bold;";
@@ -60,7 +65,9 @@ export function rowHtml(row, section) {
     `<div style="${CELL}color:#3d3733">${esc(row.desc)}</div>`,
     `<div style="${CELL}text-align:left;direction:ltr">${num(row.qty, row.unit === "\u0639\u062F\u062F" ? 0 : 2)}</div>`,
     `<div style="${CELL}text-align:center">${esc(row.unit)}</div>`,
-    `<div style="${CELL}text-align:left;direction:ltr">${row.price === null ? "" : num(row.price, 2)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr">${row.price === null || row.price === void 0 ? "" : num(row.price, 2)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr">${row.material === null || row.material === void 0 ? "" : money2(row.material)}</div>`,
+    `<div style="${CELL}text-align:left;direction:ltr">${row.labor === null || row.labor === void 0 ? "" : money2(row.labor)}</div>`,
     `<div style="${CELL}text-align:left;direction:ltr;font-weight:bold">${money2(row.cost)}</div>`
   ];
   return `<div style="display:flex;border-right:1px solid #e6e1dc;border-left:1px solid #e6e1dc">${COLS.map(
@@ -82,7 +89,9 @@ export function coverHtml(model) {
           ${model.caption ? `<div style="font-size:12px;font-weight:bold;color:#0f6b5f;margin-top:4px" dir="rtl">${esc(model.caption)}</div>` : ""}
           <div style="font-size:16px;font-weight:bold;color:#2A1810;margin-top:6px;letter-spacing:0.01em" dir="rtl">${esc(model.owner)}</div>
           <div style="font-size:13px;font-weight:bold;color:#2A1810;margin-top:2px;text-align:right" dir="ltr">${esc(model.phone)}</div>
-          <div style="font-size:12px;color:#6b625c;margin-top:4px">${esc(model.date)}</div>
+          ${model.author ? `<div style="font-size:12px;font-weight:bold;color:#3d3733;margin-top:6px" dir="rtl">أعدّه: ${esc(model.author)}</div>` : ""}
+          <div style="font-size:12px;color:#6b625c;margin-top:3px" dir="rtl">تاريخ التقرير: ${esc(model.date)}</div>
+          ${model.signedIn ? `<div style="font-size:11px;color:#6b625c;margin-top:2px" dir="rtl">بدء الجلسة: ${esc(model.signedIn)}</div>` : ""}
       </div>
       <div style="text-align:left">
           <div style="font-size:11px;color:#6b625c">\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0639\u0627\u0645</div>
@@ -488,7 +497,7 @@ export function gridSheetRows(plan, meta) {
 export async function buildXlsx(model) {
   model = { ...model, logo: await logoDataUri(model.logo) };
   const encoder = new TextEncoder();
-  const widths = [17, 22, 8, 8, 8, 9, 16, 11, 8, 13, 14];
+  const widths = [17, 22, 8, 8, 8, 9, 16, 11, 8, 12, 12, 12, 14];
   const header = [
     "\u0627\u0644\u0642\u0633\u0645",
     "\u0627\u0644\u0628\u0646\u062F",
@@ -500,6 +509,8 @@ export async function buildXlsx(model) {
     "\u0627\u0644\u0643\u0645\u064A\u0629",
     "\u0627\u0644\u0648\u062D\u062F\u0629",
     "\u0633\u0639\u0631 \u0627\u0644\u0648\u062D\u062F\u0629",
+    "\u0627\u0644\u0645\u0648\u0627\u062F",
+    "\u0627\u0644\u0645\u0635\u0646\u0639\u064A\u0629",
     "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A"
   ];
   const rows = [];
@@ -508,7 +519,9 @@ export async function buildXlsx(model) {
   rows.push([null, null, { v: model.company, s: 1 }]);
   rows.push([null, null, { v: model.owner, s: 4 }]);
   rows.push([null, null, { v: model.phone, s: 5 }]);
-  rows.push([null, null, { v: model.date, s: 1 }]);
+  rows.push([null, null, { v: "\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u062A\u0642\u0631\u064A\u0631: " + model.date, s: 1 }]);
+  if (model.author) rows.push([null, null, { v: "\u0623\u0639\u062F\u0651\u0647: " + model.author, s: 1 }]);
+  if (model.signedIn) rows.push([null, null, { v: "\u0628\u062F\u0621 \u0627\u0644\u062C\u0644\u0633\u0629: " + model.signedIn, s: 1 }]);
   rows.push([null, null, { v: "\u062C\u062F\u0648\u0644 \u0627\u0644\u062D\u0635\u0631: \u0643\u0644 \u0628\u0646\u062F \u0641\u064A \u0633\u0637\u0631\u060C \u0628\u0623\u0628\u0639\u0627\u062F\u0647 \u0648\u0643\u0645\u064A\u062A\u0647 \u0648\u0633\u0639\u0631\u0647", s: 1 }]);
   rows.push([]);
   rows.push(header.map((label) => ({ v: label, s: 3 })));
@@ -518,7 +531,8 @@ export async function buildXlsx(model) {
   used.forEach((section) => {
     const bracketsUsed = new Set(section.rows.map((row) => row.bracket)).size;
     section.rows.forEach((row) => {
-      const label = bracketsUsed > 1 && row.bracket ? `${row.item} \xB7 \u0642\u0648\u0633 ${row.bracket}` : row.item;
+      const base = bracketsUsed > 1 && row.bracket ? `${row.item} \xB7 \u0642\u0648\u0633 ${row.bracket}` : row.item;
+      const label = row.note ? `${base} \u2014 ${row.note}` : base;
       rows.push([
         { v: section.title },
         { v: label },
@@ -530,6 +544,8 @@ export async function buildXlsx(model) {
         { v: round2(row.qty) },
         { v: row.unit },
         { v: round2(row.price) },
+        { v: round2(row.material) },
+        { v: round2(row.labor) },
         { v: round2(row.cost) }
       ]);
       lastItemRow = rows.length;
@@ -549,6 +565,8 @@ export async function buildXlsx(model) {
           { v: round2(group.qty) },
           { v: group.unit },
           null,
+          null,
+          null,
           { v: group.cost > 0 ? round2(group.cost) : null }
         ]);
       });
@@ -559,7 +577,7 @@ export async function buildXlsx(model) {
   });
   rows.push([]);
   used.forEach((section) => {
-    rows.push([{ v: `\u0625\u062C\u0645\u0627\u0644\u064A ${section.title}`, s: 1 }, null, null, null, null, null, null, null, null, null, { v: round2(section.subtotal), s: 1 }]);
+    rows.push([{ v: `\u0625\u062C\u0645\u0627\u0644\u064A ${section.title}`, s: 1 }, null, null, null, null, null, null, null, null, null, null, null, { v: round2(section.subtotal), s: 1 }]);
   });
   if (model.mix && model.mix.filled) {
     rows.push([]);
@@ -598,12 +616,14 @@ export async function buildXlsx(model) {
     null,
     null,
     null,
+    null,
+    null,
     { v: round2(model.grand), s: 1 }
   ]);
   if (model.unpriced > 0) {
     rows.push([{ v: `\u0641\u064A ${model.unpriced} \u0628\u0646\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0639\u0631\u060C \u0645\u0634 \u062F\u0627\u062E\u0644\u064A\u0646 \u0641\u064A \u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A.` }]);
   }
-  const filter = lastItemRow >= firstItemRow ? `A${firstItemRow}:K${lastItemRow}` : void 0;
+  const filter = lastItemRow >= firstItemRow ? `A${firstItemRow}:M${lastItemRow}` : void 0;
   const files = [
     {
       name: "[Content_Types].xml",

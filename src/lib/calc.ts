@@ -151,6 +151,7 @@ export const FINISH_BANDS = [
   { id: "bayad", label: "\u0628\u064A\u0627\u0636", unit: "m2" },
   { id: "mabani", label: "\u0645\u0628\u0627\u0646\u0649", unit: "m2" },
   { id: "gypsum", label: "\u062C\u064A\u0628\u0633\u0648\u0646 \u0628\u0648\u0631\u062F", unit: "m2" },
+  { id: "interlock", label: "إنترلوك", unit: "m2" },
   { id: "doors", label: "\u0623\u0628\u0648\u0627\u0628", unit: "count" },
   { id: "windows", label: "\u0634\u0628\u0627\u0628\u064A\u0643", unit: "count" },
   { id: "electric", label: "\u0643\u0647\u0631\u0628\u0627\u0621", unit: "count" },
@@ -161,10 +162,13 @@ export function finishBand(id) {
   return FINISH_BANDS.find((item) => item.id === id) || FINISH_BANDS[FINISH_BANDS.length - 1];
 }
 export function finishQty(line) {
+  // interlock carries its own area and its own waste
+  if (isInterlock(line)) return interlockQty(line);
   if (finishBand(line.band).unit !== "m2") return Number(line.count) || 0;
   return (Number(line.count) || 0) * (Number(line.len) || 0) * (Number(line.wid) || 0);
 }
 export function finishBuy(line, s) {
+  if (isInterlock(line)) return interlockQty(line);
   const qty = finishQty(line);
   return finishBand(line.band).unit === "m2" ? qty * (1 + pct(s.wastage) / 100) : qty;
 }
@@ -173,6 +177,63 @@ export function finishSize(line) {
   const wid = Number(line.wid) || 0;
   if (!len || !wid) return "";
   return `${fmt(len)} \xD7 ${fmt(wid)} \u0645`;
+}
+
+// ---------------------------------------------------------------- interlock
+// Interlock is not measured like the other finishing bands: the man types the
+// area, picks the paver size (or types it), and the count of pavers, the kerbs
+// and the bedding sand follow from it. Waste defaults to 5% and is already
+// inside the quantity, so it is never added a second time.
+export const INTERLOCK_TILES = [
+  { id: "20x10", label: "20 × 10 سم", len: 20, wid: 10 },
+  { id: "20x20", label: "20 × 20 سم", len: 20, wid: 20 },
+  { id: "30x30", label: "30 × 30 سم", len: 30, wid: 30 }
+];
+export const INTERLOCK_WASTE = 5;
+export const INTERLOCK_SAND_CM = 5;
+export function isInterlock(line) {
+  return String(line && line.band || "") === "interlock";
+}
+export function interlockArea(line) {
+  const area = parseNum(line && line.area);
+  return Number.isFinite(area) && area > 0 ? area : 0;
+}
+export function interlockTile(line) {
+  const len = parseNum(line && line.tileLen);
+  const wid = parseNum(line && line.tileWid);
+  if (!Number.isFinite(len) || !Number.isFinite(wid) || len <= 0 || wid <= 0) return null;
+  return { len, wid };
+}
+export function interlockTileLabel(line) {
+  const tile = interlockTile(line);
+  if (!tile) return "";
+  return `${fmt(tile.len, 0)} × ${fmt(tile.wid, 0)} سم`;
+}
+export function interlockPerM2(line) {
+  const tile = interlockTile(line);
+  if (!tile) return 0;
+  return 1 / ((tile.len / 100) * (tile.wid / 100));
+}
+export function interlockWaste(line) {
+  const waste = parseNum(line && line.waste);
+  return Number.isFinite(waste) && waste >= 0 ? Math.min(waste, 100) : INTERLOCK_WASTE;
+}
+export function interlockQty(line) {
+  return interlockArea(line) * (1 + interlockWaste(line) / 100);
+}
+export function interlockPavers(line) {
+  return Math.ceil(interlockQty(line) * interlockPerM2(line));
+}
+export function interlockKerb(line) {
+  const kerb = parseNum(line && line.kerb);
+  return Number.isFinite(kerb) && kerb > 0 ? kerb : 0;
+}
+export function interlockSandCm(line) {
+  const cm = parseNum(line && line.sandThk);
+  return Number.isFinite(cm) && cm >= 0 ? cm : INTERLOCK_SAND_CM;
+}
+export function interlockSand(line) {
+  return interlockArea(line) * interlockSandCm(line) / 100;
 }
 export const ELEC_BANDS = [
   { id: "lighting", label: "\u0625\u0646\u0627\u0631\u0629", unit: "count" },
@@ -249,7 +310,10 @@ export function lineDigits(section, line) {
   const unit = lineUnit(section, line);
   return unit === "\u0639\u062F\u062F" ? 0 : 2;
 }
-export function lineCost(section, line, s) {
+// The material of one line, on its own. The finishing band also takes a
+// labour rate per unit on the line itself (مصنعية), so material and labour are
+// kept apart for the row, the PDF and the sheet, and only added up in the total.
+export function lineMaterialCost(section, line, s) {
   const qty = lineQty(section, line, s);
   if (section === "rebar") return s.price ? qty / 1e3 * s.price : null;
   if (section === "concrete" || section === "dig" || section === "fill") {
@@ -258,6 +322,22 @@ export function lineCost(section, line, s) {
   }
   const price = priceNum(line.price);
   return price ? qty * price : null;
+}
+export function lineLaborRate(section, line) {
+  if (section !== "finishing") return 0;
+  const rate = Number(line && line.labor);
+  return Number.isFinite(rate) && rate > 0 ? rate : 0;
+}
+export function lineLaborCost(section, line, s) {
+  const rate = lineLaborRate(section, line);
+  if (!rate) return null;
+  return lineQty(section, line, s) * rate;
+}
+export function lineCost(section, line, s) {
+  const material = lineMaterialCost(section, line, s);
+  const labor = lineLaborCost(section, line, s);
+  if (material === null && labor === null) return null;
+  return (material || 0) + (labor || 0);
 }
 export function bracketTotals(section, bracket, s) {
   const lines = bracket && bracket.lines || [];
@@ -298,7 +378,8 @@ export function bracketTotals(section, bracket, s) {
       if (section === "rebar") qtyN += rebarBuyKg(line, s) / 1e3;
       else if (section === "dig" || section === "fill") qtyN += digVol(line) * (1 + pct(s.factor) / 100);
       else if (section === "finishing") {
-        if (finishBand(line.band).unit === "m2") qtyN += finishQty(line);
+        if (isInterlock(line)) qtyN += interlockArea(line);
+        else if (finishBand(line.band).unit === "m2") qtyN += finishQty(line);
         else cntN += finishQty(line);
       } else if (elecBand(line.band).unit === "m") qtyN += elecQty(line);
       else cntN += elecQty(line);
@@ -322,8 +403,12 @@ export function boundaryPoints(raw): BoundaryPoint[] {
 
 export function gridCalc(data) {
   const d = data || {};
+  // an empty readings box is no readings: splitting "" gives one empty piece,
+  // which used to count as a single reading of zero and printed an empty grid
+  // section in every report
   const readings = String(d.readings || "")
     .split(/[^0-9.]+/)
+    .filter((piece) => String(piece).trim() !== "")
     .map((piece) => Number(piece))
     .filter((value) => Number.isFinite(value));
   const factor = pct(parseNum(d.factor) || 0);
@@ -618,7 +703,10 @@ export function sectionSummary(section, data) {
         sum.buy += digVol(line) * (1 + pct(s.factor) / 100);
         sum.pieces += Number(line.count) || 0;
       } else if (section === "finishing") {
-        if (finishBand(line.band).unit === "m2") {
+        if (isInterlock(line)) {
+          sum.areaCut += interlockArea(line);
+          sum.areaBuy += interlockQty(line);
+        } else if (finishBand(line.band).unit === "m2") {
           sum.areaCut += finishQty(line);
           sum.areaBuy += finishBuy(line, s);
         } else {
@@ -749,7 +837,12 @@ export function groupLine(section, line, s, cost) {
     parts.push({ t: fmt(concreteBuy(line, s)), ltr: true });
     parts.push({ t: "\u0645\xB3" });
   } else if (section === "finishing") {
-    if (finishBand(line.band).unit === "m2") {
+    if (isInterlock(line)) {
+      parts.push({ t: `\u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${fmt(interlockArea(line))} \u0645\xB2`, ltr: false });
+      parts.push({ t: "\xB7" });
+      parts.push({ t: fmt(interlockQty(line)), ltr: true });
+      parts.push({ t: "\u0645\xB2 \u0628\u0627\u0644\u0647\u0627\u0644\u0643" });
+    } else if (finishBand(line.band).unit === "m2") {
       parts.push({
         t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`,
         ltr: true

@@ -23,6 +23,18 @@ import {
   priceNum,
   sectionGroups,
   sectionHeadline,
+  interlockArea,
+  interlockKerb,
+  interlockPavers,
+  interlockPerM2,
+  interlockQty,
+  interlockSand,
+  interlockSandCm,
+  interlockTileLabel,
+  interlockWaste,
+  isInterlock,
+  lineLaborCost,
+  lineMaterialCost,
   sectionNotes,
   sectionSummary,
   settingsOf,
@@ -148,7 +160,22 @@ export function lineDetail(section, line) {
     });
     if (priceNum(line.price)) parts.push({ t: "\u0633\u0639\u0631 \u0627\u0644\u0628\u0646\u062F " + fmt(line.price) + " \u062C.\u0645/\u0645\xB3" });
   } else if (section === "finishing") {
-    if (finishBand(line.band).unit === "m2") {
+    if (isInterlock(line)) {
+      // interlock: the area he measured, the paver size, how many pavers that
+      // makes, the kerbs by the metre and the bedding sand from its thickness
+      parts.push({ t: `المساحة ${fmt(interlockArea(line))} م²`, ltr: false });
+      const tile = interlockTileLabel(line);
+      if (tile) parts.push({ t: `· مقاس ${tile}` });
+      const per = interlockPerM2(line);
+      if (per) parts.push({ t: `· ${fmt(per, 2)} بلاطة/م²` });
+      const pavers = interlockPavers(line);
+      if (pavers) parts.push({ t: `· ${fmt(pavers, 0)} بلاطة` });
+      parts.push({ t: `· هالك ${fmt(interlockWaste(line), 0)}%` });
+      const kerb = interlockKerb(line);
+      if (kerb) parts.push({ t: `· بردورات ${fmt(kerb)} م.ط` });
+      const sand = interlockSand(line);
+      if (sand) parts.push({ t: `· رمل فرشة ${fmt(sand, 2)} م³ (${fmt(interlockSandCm(line), 0)} سم)` });
+    } else if (finishBand(line.band).unit === "m2") {
       parts.push({
         t: `${Number(line.count) || 0} \xD7 ${fmt(line.len)} \xD7 ${fmt(line.wid)} \u0645`,
         ltr: true
@@ -191,6 +218,18 @@ export function rowDims(sectionId: string, line: any) {
     };
   }
   if (sectionId === "finishing") {
+    if (isInterlock(line)) {
+      // the area is the measure of the item, so it sits in the length column
+      // and the paver size in the size column: the sheet keeps its columns and
+      // the interlock row still reads as itself
+      return {
+        count: null,
+        len: interlockArea(line) || null,
+        wid: null,
+        hgt: null,
+        size: interlockTileLabel(line) || null
+      };
+    }
     return {
       count: Number(line.count) || 0,
       len: Number(line.len) || null,
@@ -209,7 +248,7 @@ export function rowDims(sectionId: string, line: any) {
   };
 }
 
-export function reportModelFrom(norm, projectName, dateLabel) {
+export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?: string; signedIn?: string }) {
   const grand = grandTotal(norm);
   const concretePart = sectionSummary("concrete", norm.concrete);
   const concreteMix = concretePart.settings.mix;
@@ -223,14 +262,27 @@ export function reportModelFrom(norm, projectName, dateLabel) {
       (bracket.lines || []).forEach((line) => {
         const qty = lineQty(item.id, line, part.settings);
         const cost = lineCost(item.id, line, part.settings);
+        const material = lineMaterialCost(item.id, line, part.settings);
+        const labor = lineLaborCost(item.id, line, part.settings);
         rows.push({
           bracket: bracketIndex + 1,
           item: lineTitle(item.id, line),
           desc: lineDetail(item.id, line).map((entry) => entry.t).join(" "),
           qty,
           unit: lineUnit(item.id, line),
-          price: cost !== null && qty > 0 ? cost / qty : null,
+          price: material !== null && qty > 0 ? material / qty : null,
+          material,
+          labor,
           cost,
+          // the sheet has no description column, so the interlock facts ride
+          // along in the item label instead of being lost in the export
+          note: isInterlock(line)
+            ? [
+                interlockKerb(line) ? `بردورات ${fmt(interlockKerb(line))} م.ط` : "",
+                interlockSand(line) ? `رمل فرشة ${fmt(interlockSand(line), 2)} م³` : "",
+                interlockPavers(line) ? `${fmt(interlockPavers(line), 0)} بلاطة` : ""
+              ].filter(Boolean).join(" · ")
+            : "",
           ...rowDims(item.id, line)
         });
       });
@@ -489,6 +541,10 @@ export function reportModelFrom(norm, projectName, dateLabel) {
     title: "\u062D\u0635\u0631 \u0634\u0627\u0645\u0644",
     caption: BRAND.caption || "",
     date: dateLabel,
+    // who made the report and when the session that made it signed in, both
+    // recorded by the database when the report is saved
+    author: String(stamp && stamp.author || ""),
+    signedIn: String(stamp && stamp.signedIn || ""),
     logo: BRAND.logo,
     mix: {
       filled: concreteMix.filled,
