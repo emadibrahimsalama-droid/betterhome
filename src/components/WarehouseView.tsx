@@ -11,13 +11,18 @@ import {
   deleteItem,
   deleteMovement,
   loadDailyReport,
+  loadPermits,
   loadWarehouse,
+  permitKind,
+  permitLink,
   requestChange,
   updateItem,
+  uploadPermit,
   voidMovement,
   type DailyReport,
   type WarehouseItem,
   type WarehouseMovement,
+  type WarehousePermit,
   type WarehouseState,
 } from '../data/warehouse';
 
@@ -70,6 +75,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [askQty, setAskQty] = useState('');
   const [askEngineer, setAskEngineer] = useState('');
   const [askPlace, setAskPlace] = useState('');
+  const [permits, setPermits] = useState<WarehousePermit[]>([]);
+  const [permitBusy, setPermitBusy] = useState('');
   const [report, setReport] = useState<DailyReport | null>(null);
   const [reportDate, setReportDate] = useState('');
   const [reportMsg, setReportMsg] = useState('');
@@ -77,14 +84,50 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
 
   async function refresh() {
     try {
-      const next = await loadWarehouse();
+      const [next, files] = await Promise.all([loadWarehouse(), loadPermits()]);
       setState(next);
+      setPermits(files);
       setError('');
     } catch (problem: any) {
       setError(String(problem?.message || problem));
     } finally {
       setLoading(false);
     }
+  }
+
+  // the permits of each movement, so a row can show its own paper
+  const permitsByMovement = useMemo(() => {
+    const map = new Map<string, WarehousePermit[]>();
+    permits.forEach((file) => {
+      const list = map.get(file.movement_id) || [];
+      list.push(file);
+      map.set(file.movement_id, list);
+    });
+    return map;
+  }, [permits]);
+
+  async function openPermit(file: WarehousePermit) {
+    try {
+      const url = await permitLink(file.path);
+      if (!url) { setNote('مش قادر أفتح الإذن دلوقتي، جرّب تاني.'); return; }
+      window.open(url, '_blank', 'noopener');
+    } catch (problem: any) {
+      setNote(String(problem?.message || problem));
+    }
+  }
+
+  async function addPermit(movementId: string, file: File | null) {
+    if (!file || !state) return;
+    setPermitBusy(movementId);
+    setNote('');
+    try {
+      await uploadPermit({ org: state.org, movementId, file });
+      await refresh();
+      setNote('الإذن اتسجل على الحركة.');
+    } catch (problem: any) {
+      setNote(String(problem?.message || problem));
+    }
+    setPermitBusy('');
   }
 
   useEffect(() => {
@@ -392,6 +435,31 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                   <span>سجّلها: {row.created_by_email || '—'}</span>
                 </div>
                 {row.note && <p className="hz-wh-move-note">{row.note}</p>}
+                <div className="hz-wh-permits">
+                  {(permitsByMovement.get(row.id) || []).map((file) => (
+                    <button type="button" className="hz-wh-permit" key={file.id} onClick={() => void openPermit(file)}>
+                      {permitKind(file.mime_type) === 'image' ? 'صورة' : permitKind(file.mime_type) === 'pdf' ? 'PDF' : 'ملف'}
+                      {' · '}
+                      {file.file_name}
+                    </button>
+                  ))}
+                  {canWrite && row.kind !== 'void' && (
+                    <label className={permitBusy === row.id ? 'hz-wh-permit is-busy' : 'hz-wh-permit is-add'}>
+                      {permitBusy === row.id ? 'بيرفع الإذن...' : 'أضف إذن'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        hidden
+                        disabled={permitBusy === row.id}
+                        onChange={(event) => {
+                          const file = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+                          event.target.value = '';
+                          void addPermit(row.id, file);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
                 {row.kind === 'void' && <p className="hz-wh-move-void">ملغية: {row.void_reason}</p>}
                 {row.voided && row.kind !== 'void' && <p className="hz-wh-move-void">الحركة دي ملغية بإذن المالك.</p>}
                 {row.pending_request && <p className="hz-wh-move-void">فيه طلب تصحيح معلق على الحركة دي.</p>}

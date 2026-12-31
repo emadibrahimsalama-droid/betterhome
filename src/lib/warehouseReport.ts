@@ -20,7 +20,7 @@ import {
   sheetXml,
   zip,
 } from './report';
-import type { DailyReport, DailyReportItem, DailyReportMovement } from '../data/warehouse';
+import type { DailyReport, DailyReportItem, DailyReportMovement, DailyReportPermit } from '../data/warehouse';
 
 export { saveBlob } from './report';
 
@@ -119,6 +119,33 @@ function moveRow(move: DailyReportMovement): string {
     </div>`;
 }
 
+// One permit in the appendix: the picture itself when it is an image, and a
+// line with the file name when it is a PDF (a PDF cannot be printed inside the
+// page, so it is named and left in the app).
+function permitCard(permit: DailyReportPermit): { html: string; height: number } {
+  const isImage = String(permit.mime_type || '').indexOf('image/') === 0 && permit.data_url;
+  const head = `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:9.5px;color:#3d3733">
+      <span style="font-weight:bold">${esc(permit.item)} · ${esc(KIND[permit.kind] || permit.kind)} ${n(permit.qty)} ${esc(permit.unit)}</span>
+      <span style="color:#6b625c">${esc(dayText(permit.occurred_on))} · ${esc(permit.file_name)}</span>
+    </div>`;
+  if (isImage) {
+    return {
+      height: 268,
+      html: `<div style="border:1px solid #e6e1dc;border-radius:6px;padding:6px;margin-top:6px">
+          ${head}
+          <div style="margin-top:4px;text-align:center"><img src="${permit.data_url}" alt="" style="max-width:100%;max-height:220px;object-fit:contain" /></div>
+        </div>`,
+    };
+  }
+  return {
+    height: 44,
+    html: `<div style="border:1px solid #e6e1dc;border-radius:6px;padding:8px;margin-top:6px">
+        ${head}
+        <div style="margin-top:3px;font-size:9px;color:#6b625c">مرفق ${String(permit.mime_type || '').indexOf('pdf') !== -1 ? 'PDF' : 'ملف'} — مفتوح من البرنامج</div>
+      </div>`,
+  };
+}
+
 function pageHtml(body: string, index: number, total: number, date: string): string {
   return `<div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="position:relative;width:${PAGE_W}px;height:${PAGE_H}px;box-sizing:border-box;padding:${MARGIN}px;background:#ffffff;font-family:${FONT};color:#1c1917">
       ${body}
@@ -146,6 +173,15 @@ export async function buildWarehousePdf(report: DailyReport): Promise<Blob> {
   if (report.movements.length) {
     push(tableHead('حركات اليوم بالتفصيل', ['النوع', 'الكمية', 'الصنف والتفاصيل']), 'thead');
     report.movements.forEach((move) => push(moveRow(move), 'row'));
+  }
+
+  // the permits come last, as an appendix, one card each
+  if ((report.permits || []).length) {
+    push(tableHead('أذون اليوم (مرفقات الحركات)', ['الإذن', '', 'الحركة']), 'thead');
+    (report.permits || []).forEach((permit) => {
+      const card = permitCard(permit);
+      blocks.push({ html: card.html, height: card.height, kind: 'row' });
+    });
   }
 
   const pages: string[][] = [];
@@ -203,7 +239,13 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
   const moveRows: any[] = [];
   moveRows.push([null, null, { v: `حركات ${dayText(report.date)}`, s: 2 }]);
   moveRows.push([]);
-  moveRows.push(['الصنف', 'الوحدة', 'النوع', 'الكمية', 'المهندس', 'مكان الصرف', 'المورد', 'التاريخ', 'الوقت', 'سجلها', 'ملاحظات'].map((label) => ({ v: label, s: 3 })));
+  moveRows.push(['الصنف', 'الوحدة', 'النوع', 'الكمية', 'المهندس', 'مكان الصرف', 'المورد', 'التاريخ', 'الوقت', 'سجلها', 'ملاحظات', 'الأذون'].map((label) => ({ v: label, s: 3 })));
+  const permitsByMovement = new Map<string, DailyReportPermit[]>();
+  (report.permits || []).forEach((permit) => {
+    const list = permitsByMovement.get(permit.movement_id) || [];
+    list.push(permit);
+    permitsByMovement.set(permit.movement_id, list);
+  });
   report.movements.forEach((move) => {
     moveRows.push([
       { v: move.item },
@@ -217,16 +259,37 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
       { v: timeText(move.created_at) },
       { v: move.created_by_email || '' },
       { v: move.note || (move.void_reason ? `سبب الإلغاء: ${move.void_reason}` : '') },
+      { v: (permitsByMovement.get(move.id) || []).map((permit) => permit.file_name).join(' · ') },
     ]);
   });
 
+  // a sheet of their own for the permits, so the file names survive a filter
+  const permitRows: any[] = [];
+  permitRows.push([null, null, { v: `أذون ${dayText(report.date)}`, s: 2 }]);
+  permitRows.push([]);
+  permitRows.push(['الصنف', 'الحركة', 'الكمية', 'الوحدة', 'التاريخ', 'نوع الإذن', 'اسم الملف'].map((label) => ({ v: label, s: 3 })));
+  (report.permits || []).forEach((permit) => {
+    const type = String(permit.mime_type || '');
+    permitRows.push([
+      { v: permit.item },
+      { v: KIND[permit.kind] || permit.kind },
+      { v: round(permit.qty) },
+      { v: permit.unit },
+      { v: permit.occurred_on },
+      { v: type.indexOf('image/') === 0 ? 'صورة' : type.indexOf('pdf') !== -1 ? 'PDF' : 'ملف' },
+      { v: permit.file_name },
+    ]);
+  });
+  if (!(report.permits || []).length) permitRows.push([{ v: 'مفيش أذون مرفقة على حركات اليوم.' }]);
+
   const sheet1 = sheetXml(balanceRows, [28, 10, 12, 12, 12, 14, 14, 12], { freeze: 5 });
-  const sheet2 = sheetXml(moveRows, [28, 10, 10, 12, 20, 24, 18, 12, 10, 26, 26], { freeze: 3 });
+  const sheet2 = sheetXml(moveRows, [28, 10, 10, 12, 20, 24, 18, 12, 10, 26, 26, 30], { freeze: 3 });
+  const sheet3 = sheetXml(permitRows, [28, 10, 12, 10, 12, 10, 40], { freeze: 3 });
   const files = [
     {
       name: '[Content_Types].xml',
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`),
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`),
     },
     {
       name: '_rels/.rels',
@@ -236,12 +299,12 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
     {
       name: 'xl/workbook.xml',
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="الأرصدة" sheetId="1" r:id="rId1"/><sheet name="الحركات" sheetId="2" r:id="rId2"/></sheets></workbook>`),
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="الأرصدة" sheetId="1" r:id="rId1"/><sheet name="الحركات" sheetId="2" r:id="rId2"/><sheet name="الأذون" sheetId="3" r:id="rId4"/></sheets></workbook>`),
     },
     {
       name: 'xl/_rels/workbook.xml.rels',
       data: encoder.encode(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`),
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>`),
     },
     {
       name: 'xl/styles.xml',
@@ -250,6 +313,7 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
     },
     { name: 'xl/worksheets/sheet1.xml', data: encoder.encode(sheet1) },
     { name: 'xl/worksheets/sheet2.xml', data: encoder.encode(sheet2) },
+    { name: 'xl/worksheets/sheet3.xml', data: encoder.encode(sheet3) },
   ];
   const bytes = zip(files);
   return new Blob([bytes as unknown as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

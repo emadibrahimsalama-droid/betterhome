@@ -1192,3 +1192,34 @@ body {
   font-weight: 600;
   color: #1c1917;
 }
+
+/* the permits hanging off a movement */
+.hz-wh-permits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.hz-wh-permit {
+  border: 1px solid #d8d0c8;
+  background: #fffdf9;
+  color: #1c1917;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hz-wh-permit.is-add {
+  border-style: dashed;
+  color: #0f6b5f;
+  font-weight: 600;
+}
+.hz-wh-permit.is-busy {
+  opacity: 0.6;
+  cursor: progress;
+}

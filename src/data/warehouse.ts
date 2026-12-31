@@ -74,6 +74,23 @@ export interface WarehouseState {
   requests: WarehouseRequest[];
 }
 
+// A permit: the paper behind a movement (إذن توريد or إذن صرف), kept in a
+// private bucket and recorded against the movement it proves.
+export interface WarehousePermit {
+  id: string;
+  movement_id: string;
+  path: string;
+  file_name: string;
+  mime_type: string;
+  byte_size: number | null;
+  created_at: string;
+  uploaded_by_email: string | null;
+}
+
+export const PERMIT_BUCKET = 'warehouse-permits';
+export const PERMIT_MAX_BYTES = 10 * 1024 * 1024;
+export const PERMIT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'];
+
 export interface DailyReportItem {
   name: string;
   unit: string;
@@ -88,6 +105,7 @@ export interface DailyReportItem {
 }
 
 export interface DailyReportMovement {
+  id: string;
   item: string;
   unit: string;
   kind: 'in' | 'out' | 'void';
@@ -102,17 +120,102 @@ export interface DailyReportMovement {
   void_reason: string | null;
 }
 
+// A permit as the report carries it: the row it belongs to, plus the image
+// itself for the appendix (a PDF permit is listed by name, not printed).
+export interface DailyReportPermit {
+  id: string;
+  movement_id: string;
+  item: string;
+  unit: string;
+  kind: 'in' | 'out' | 'void';
+  qty: number;
+  occurred_on: string;
+  file_name: string;
+  mime_type: string;
+  data_url: string | null;
+}
+
 export interface DailyReport {
   org: string;
   date: string;
   items: DailyReportItem[];
   movements: DailyReportMovement[];
+  permits: DailyReportPermit[];
   totals: { items: number; movements: number; in: number; out: number; void: number };
 }
 
 function client() {
   if (!supabase || !isConfigured) throw new Error('SUPABASE_NOT_CONFIGURED');
   return supabase;
+}
+
+export function permitKind(mime: string): 'image' | 'pdf' | 'other' {
+  const type = String(mime || '').toLowerCase();
+  if (type.indexOf('image/') === 0) return 'image';
+  if (type === 'application/pdf') return 'pdf';
+  return 'other';
+}
+
+// Every permit the caller may see. The table is readable by any member of the
+// company, so this is one read and the screen groups it by movement.
+export async function loadPermits(): Promise<WarehousePermit[]> {
+  const { data, error } = await client()
+    .from('warehouse_movement_files')
+    .select('id, movement_id, path, file_name, mime_type, byte_size, created_at, uploaded_by_email')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return (data || []) as WarehousePermit[];
+}
+
+// The browser holds the bytes, so it uploads first and then registers the file
+// against the movement; the database refuses a path outside the movement's own
+// folder, and the object is removed again if the row cannot be written.
+export async function uploadPermit(input: { org: string; movementId: string; file: File }): Promise<void> {
+  const type = String(input.file.type || '');
+  if (PERMIT_TYPES.indexOf(type) === -1) {
+    throw new Error('الإذن لازم يكون صورة (JPG أو PNG) أو ملف PDF.');
+  }
+  if (input.file.size > PERMIT_MAX_BYTES) {
+    throw new Error('حجم الإذن أكبر من 10 ميجا، صوّره أو قلّله وجرّب تاني.');
+  }
+  const clean = String(input.file.name || 'permit').replace(/[^\w.\-\u0600-\u06FF]+/g, '_').slice(-80);
+  const path = `${input.org}/${input.movementId}/${Date.now().toString(36)}-${clean}`;
+  const bucket = client().storage.from(PERMIT_BUCKET);
+  const { error } = await bucket.upload(path, input.file, { contentType: type, upsert: false });
+  if (error) throw error;
+  const { error: attachError } = await client().rpc('warehouse_attach_permit', {
+    p_movement_id: input.movementId,
+    p_path: path,
+    p_file_name: input.file.name || clean,
+    p_mime_type: type,
+    p_byte_size: input.file.size,
+  });
+  if (attachError) {
+    try { await bucket.remove([path]); } catch (problem) { /* the row was never written */ }
+    throw attachError;
+  }
+}
+
+// A short-lived link, made for the signed-in user: the bucket is private, so a
+// permit cannot be opened by anyone who was not given the link.
+export async function permitLink(path: string): Promise<string> {
+  const { data, error } = await client().storage.from(PERMIT_BUCKET).createSignedUrl(path, 3600);
+  if (error) throw error;
+  return String(data?.signedUrl || '');
+}
+
+export async function permitDataUrl(path: string): Promise<string> {
+  const url = await permitLink(path);
+  if (!url) return '';
+  const response = await fetch(url);
+  if (!response.ok) return '';
+  const blob = await response.blob();
+  return await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(blob);
+  });
 }
 
 function fail(error: any): never {
@@ -158,7 +261,49 @@ export async function loadDailyReport(date?: string): Promise<DailyReport> {
       moved: Number(item.moved),
     })),
     movements: (report.movements || []).map((row) => ({ ...row, qty: Number(row.qty) })),
+    permits: await reportPermits((report.movements || []).map((row: any) => String(row.id)), report.movements || []),
   };
+}
+
+// The permits behind a day's movements, with the pictures read into data URLs so
+// the PDF can print them. A day can carry many, so the appendix takes the first
+// twenty pictures and lists the rest by name.
+const PERMIT_APPENDIX_IMAGES = 20;
+
+async function reportPermits(ids: string[], movements: any[]): Promise<DailyReportPermit[]> {
+  if (!ids.length) return [];
+  const { data, error } = await client()
+    .from('warehouse_movement_files')
+    .select('id, movement_id, path, file_name, mime_type, created_at')
+    .in('movement_id', ids)
+    .order('created_at', { ascending: true });
+  if (error) return [];
+  const byId = new Map<string, any>();
+  movements.forEach((row: any) => byId.set(String(row.id), row));
+  const out: DailyReportPermit[] = [];
+  let images = 0;
+  for (const file of data || []) {
+    const row = byId.get(String(file.movement_id)) || {};
+    const isImage = permitKind(file.mime_type) === 'image';
+    let dataUrl: string | null = null;
+    if (isImage && images < PERMIT_APPENDIX_IMAGES) {
+      images += 1;
+      dataUrl = await permitDataUrl(file.path).catch(() => '');
+    }
+    out.push({
+      id: String(file.id),
+      movement_id: String(file.movement_id),
+      item: String(row.item || ''),
+      unit: String(row.unit || ''),
+      kind: (row.kind || 'in') as 'in' | 'out' | 'void',
+      qty: Number(row.qty || 0),
+      occurred_on: String(row.occurred_on || ''),
+      file_name: String(file.file_name || ''),
+      mime_type: String(file.mime_type || ''),
+      data_url: dataUrl || null,
+    });
+  }
+  return out;
 }
 
 export async function addItem(input: {
