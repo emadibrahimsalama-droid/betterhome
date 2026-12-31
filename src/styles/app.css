@@ -1223,3 +1223,14 @@ body {
   opacity: 0.6;
   cursor: progress;
 }
+
+/* the stock count on a report row */
+.hz-wh-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.hz-wh-count .hz-input {
+  max-width: 110px;
+}

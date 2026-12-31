@@ -75,6 +75,8 @@ function summaryHtml(report: DailyReport): string {
       ${cell('وارد اليوم (حركات)', n(report.totals.in))}
       ${cell('منصرف اليوم (حركات)', n(report.totals.out))}
       ${cell('إلغاء', n(report.totals.void))}
+      ${cell('أصناف اتجردت', n(report.totals.counted || 0))}
+      ${cell('فروق في الجرد', n(report.totals.variances || 0))}
     </div>`;
 }
 
@@ -97,6 +99,12 @@ function itemRow(item: DailyReportItem): string {
       ${cell(item.returned ? n(item.returned) : '—')}
       ${cell(item.cancelled ? n(item.cancelled) : '—')}
       ${cell(n(item.closing), true)}
+      ${cell(item.counted === null || item.counted === void 0 ? '—' : n(item.counted))}
+      ${cell(
+        item.variance === null || item.variance === void 0
+          ? '—'
+          : `<span style="color:${item.variance === 0 ? '#0f6b5f' : '#a3432a'};font-weight:bold">${item.variance > 0 ? '+' : ''}${n(item.variance)}</span>`,
+      )}
     </div>`;
 }
 
@@ -164,7 +172,7 @@ export async function buildWarehousePdf(report: DailyReport): Promise<Blob> {
 
   push(headHtml(report, logo), 'head');
   push(summaryHtml(report), 'summary');
-  push(tableHead('أرصدة الأصناف', ['الصنف', 'الوحدة', 'أول اليوم', 'وارد', 'منصرف', 'مرتجع', 'ملغي', 'آخر اليوم']), 'thead');
+  push(tableHead('أرصدة الأصناف والجرد', ['الصنف', 'الوحدة', 'أول اليوم', 'وارد', 'منصرف', 'مرتجع', 'ملغي', 'آخر اليوم', 'الجرد', 'الفرق']), 'thead');
   if (report.items.length === 0) {
     push('<div style="padding:10px;font-size:10px;color:#6b625c;border:1px solid #e6e1dc;border-top:0">مفيش أصناف مسجلة.</div>', 'row');
   }
@@ -222,7 +230,7 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
   balanceRows.push([null, null, { v: report.org, s: 1 }]);
   balanceRows.push([null, null, { v: BRAND.owner, s: 4 }]);
   balanceRows.push([]);
-  balanceRows.push(['الصنف', 'الوحدة', 'أول اليوم', 'وارد', 'منصرف', 'مرتجع بإلغاء', 'وارد ملغي', 'آخر اليوم'].map((label) => ({ v: label, s: 3 })));
+  balanceRows.push(['الصنف', 'الوحدة', 'أول اليوم', 'وارد', 'منصرف', 'مرتجع بإلغاء', 'وارد ملغي', 'آخر اليوم', 'الجرد', 'الفرق', 'ملاحظة الجرد'].map((label) => ({ v: label, s: 3 })));
   report.items.forEach((item) => {
     balanceRows.push([
       { v: item.name },
@@ -233,6 +241,9 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
       { v: round(item.returned) },
       { v: round(item.cancelled) },
       { v: round(item.closing) },
+      { v: item.counted === null || item.counted === void 0 ? null : round(item.counted) },
+      { v: item.variance === null || item.variance === void 0 ? null : round(item.variance) },
+      { v: item.count_note || '' },
     ]);
   });
 
@@ -282,7 +293,7 @@ export async function buildWarehouseXlsx(report: DailyReport): Promise<Blob> {
   });
   if (!(report.permits || []).length) permitRows.push([{ v: 'مفيش أذون مرفقة على حركات اليوم.' }]);
 
-  const sheet1 = sheetXml(balanceRows, [28, 10, 12, 12, 12, 14, 14, 12], { freeze: 5 });
+  const sheet1 = sheetXml(balanceRows, [28, 10, 12, 12, 12, 14, 14, 12, 12, 12, 26], { freeze: 5 });
   const sheet2 = sheetXml(moveRows, [28, 10, 10, 12, 20, 24, 18, 12, 10, 26, 26, 30], { freeze: 3 });
   const sheet3 = sheetXml(permitRows, [28, 10, 12, 10, 12, 10, 40], { freeze: 3 });
   const files = [

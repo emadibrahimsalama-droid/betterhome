@@ -13,6 +13,7 @@ import {
   loadDailyReport,
   loadPermits,
   loadWarehouse,
+  setCount,
   permitKind,
   permitLink,
   requestChange,
@@ -77,6 +78,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [askPlace, setAskPlace] = useState('');
   const [permits, setPermits] = useState<WarehousePermit[]>([]);
   const [permitBusy, setPermitBusy] = useState('');
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [countBusy, setCountBusy] = useState('');
   const [report, setReport] = useState<DailyReport | null>(null);
   const [reportDate, setReportDate] = useState('');
   const [reportMsg, setReportMsg] = useState('');
@@ -638,7 +641,62 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                         {item.returned > 0 && <span>مرتجع بإلغاء <b>{qtyText(item.returned)}</b></span>}
                         {item.cancelled > 0 && <span>وارد ملغي <b>{qtyText(item.cancelled)}</b></span>}
                         <span>آخر اليوم <b>{qtyText(item.closing)}</b></span>
+                        {item.counted !== null && <span>الجرد <b>{qtyText(item.counted)}</b></span>}
+                        {item.variance !== null && (
+                          <span>
+                            الفرق{' '}
+                            <b style={{ color: item.variance === 0 ? '#0f6b5f' : '#a3432a' }}>
+                              {item.variance > 0 ? '+' : ''}
+                              {qtyText(item.variance)}
+                            </b>
+                          </span>
+                        )}
                       </div>
+                      {canWrite && (
+                        <div className="hz-wh-count">
+                          <input
+                            className="hz-input"
+                            inputMode="decimal"
+                            dir="ltr"
+                            placeholder="الجرد"
+                            value={counts[item.id] === void 0 ? (item.counted === null ? '' : String(item.counted)) : counts[item.id]}
+                            onChange={(event) => setCounts((all) => ({ ...all, [item.id]: event.target.value }))}
+                          />
+                          <FileButton
+                            variant="ghost"
+                            disabled={countBusy === item.id}
+                            onClick={async () => {
+                              const typed = counts[item.id];
+                              if (typed === void 0 || String(typed).trim() === '') {
+                                setReportMsg('اكتب الكمية اللي عدّيتها الأول.');
+                                return;
+                              }
+                              const value = Number(String(typed).replace(',', '.'));
+                              if (!Number.isFinite(value) || value < 0) {
+                                setReportMsg('الكمية المجرودة لازم تكون رقم صفر أو أكبر.');
+                                return;
+                              }
+                              setCountBusy(item.id);
+                              setReportMsg('');
+                              try {
+                                await setCount({ itemId: item.id, counted: value, on: report.date });
+                                setReport(await loadDailyReport(report.date));
+                                setCounts((all) => {
+                                  const next = { ...all };
+                                  delete next[item.id];
+                                  return next;
+                                });
+                                setReportMsg('اتسجل الجرد، والفرق اتحسب على آخر اليوم.');
+                              } catch (problem: any) {
+                                setReportMsg(String(problem?.message || problem));
+                              }
+                              setCountBusy('');
+                            }}
+                          >
+                            {countBusy === item.id ? 'بيتحفظ...' : 'سجّل الجرد'}
+                          </FileButton>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

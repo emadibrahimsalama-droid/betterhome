@@ -92,6 +92,7 @@ export const PERMIT_MAX_BYTES = 10 * 1024 * 1024;
 export const PERMIT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'];
 
 export interface DailyReportItem {
+  id: string;
   name: string;
   unit: string;
   category: string | null;
@@ -102,6 +103,11 @@ export interface DailyReportItem {
   cancelled: number;
   closing: number;
   moved: number;
+  /** what was counted on the shelf, null when nobody counted */
+  counted: number | null;
+  /** counted - closing: the shelf against the ledger, null when uncounted */
+  variance: number | null;
+  count_note: string | null;
 }
 
 export interface DailyReportMovement {
@@ -141,7 +147,7 @@ export interface DailyReport {
   items: DailyReportItem[];
   movements: DailyReportMovement[];
   permits: DailyReportPermit[];
-  totals: { items: number; movements: number; in: number; out: number; void: number };
+  totals: { items: number; movements: number; in: number; out: number; void: number; counted?: number; variances?: number };
 }
 
 function client() {
@@ -259,6 +265,9 @@ export async function loadDailyReport(date?: string): Promise<DailyReport> {
       cancelled: Number(item.cancelled),
       closing: Number(item.closing),
       moved: Number(item.moved),
+      counted: item.counted === null || item.counted === void 0 ? null : Number(item.counted),
+      variance: item.variance === null || item.variance === void 0 ? null : Number(item.variance),
+      count_note: item.count_note ?? null,
     })),
     movements: (report.movements || []).map((row) => ({ ...row, qty: Number(row.qty) })),
     permits: await reportPermits((report.movements || []).map((row: any) => String(row.id)), report.movements || []),
@@ -304,6 +313,18 @@ async function reportPermits(ids: string[], movements: any[]): Promise<DailyRepo
     });
   }
   return out;
+}
+
+// The stock count of one item on one day. A variance is never applied to the
+// ledger: the count sits beside it and the report shows the difference.
+export async function setCount(input: { itemId: string; counted: number; on?: string; note?: string }): Promise<void> {
+  const { error } = await client().rpc('warehouse_set_count', {
+    p_item_id: input.itemId,
+    p_counted: input.counted,
+    p_on: input.on || null,
+    p_note: input.note || null,
+  });
+  if (error) fail(error);
 }
 
 export async function addItem(input: {
