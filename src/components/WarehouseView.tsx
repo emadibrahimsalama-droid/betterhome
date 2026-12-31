@@ -134,7 +134,7 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
     setPermitBusy(movementId);
     setNote('');
     try {
-      await uploadPermit({ org: state.org, movementId, file });
+      await uploadPermit({ movementId, file });
       await refresh();
       setNote('الإذن اتسجل على الحركة.');
     } catch (problem: any) {

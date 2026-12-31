@@ -191,7 +191,18 @@ export async function loadPermits(): Promise<WarehousePermit[]> {
 // The browser holds the bytes, so it uploads first and then registers the file
 // against the movement; the database refuses a path outside the movement's own
 // folder, and the object is removed again if the row cannot be written.
-export async function uploadPermit(input: { org: string; movementId: string; file: File }): Promise<void> {
+// The organisation's id, which is the first folder of every permit's path and
+// what the bucket policy checks. It is not the organisation's name: passing the
+// name is what made every upload fail with "Invalid key".
+async function myOrgId(): Promise<string> {
+  const { data, error } = await client().rpc('my_org_id');
+  if (error) throw error;
+  const id = String(data || '');
+  if (!id) throw new Error('مش قادر أحدد شركتك، جرّب تدخل تاني.');
+  return id;
+}
+
+export async function uploadPermit(input: { movementId: string; file: File }): Promise<void> {
   const type = String(input.file.type || '');
   if (PERMIT_TYPES.indexOf(type) === -1) {
     throw new Error('الإذن لازم يكون صورة (JPG أو PNG) أو ملف PDF.');
@@ -200,7 +211,10 @@ export async function uploadPermit(input: { org: string; movementId: string; fil
     throw new Error('حجم الإذن أكبر من 10 ميجا، صوّره أو قلّله وجرّب تاني.');
   }
   const clean = String(input.file.name || 'permit').replace(/[^\w.\-\u0600-\u06FF]+/g, '_').slice(-80);
-  const path = `${input.org}/${input.movementId}/${Date.now().toString(36)}-${clean}`;
+  // organisation id / movement id / file: the first folder is what the bucket
+  // policy checks, the second keeps each movement's paper together
+  const org = await myOrgId();
+  const path = `${org}/${input.movementId}/${Date.now().toString(36)}-${clean}`;
   const bucket = client().storage.from(PERMIT_BUCKET);
   const { error } = await bucket.upload(path, input.file, { contentType: type, upsert: false });
   if (error) throw error;
