@@ -10,7 +10,7 @@ import { WarehouseView } from './components/WarehouseView';
 import { AccountMenu } from './components/AccountMenu';
 import { SurveyImport } from './components/GridSurvey';
 import { fetchMyAccess, fetchOrgOverview, type MyAccess, type OrgOverview, type OrgProject } from './data/org';
-import { loadProjectDoc } from './data/projects';
+import { deleteProject, loadProjectDoc } from './data/projects';
 import type { WireDoc } from './data/doc';
 import {
     Callout, Caption, Closing, FileButton, FileCard, Group, Header, Paragraph,
@@ -624,6 +624,16 @@ export function App() {
     return (
       <OwnerPanel
         overview={org}
+        canDeleteAny={Boolean(access?.is_owner)}
+        myEmail={user?.email || ''}
+        onDeleteProject={async (projectId: string) => {
+          try {
+            await deleteProject(projectId);
+            setOrg(await fetchOrgOverview());
+          } catch (error: any) {
+            setFileMsg(String(error?.message || error));
+          }
+        }}
         onClose={() => setShowOwner(false)}
         onChanged={async () => {
           try { setOrg(await fetchOrgOverview()); } catch (error) { /* keep the last view */ }

@@ -1156,3 +1156,25 @@ body {
 .hz-plan.is-editing { touch-action: none; cursor: crosshair; }
 .hz-survey-ref { margin-top: 12px; }
 
+
+/* the trash on a project row: quiet, and never the same weight as opening it */
+.hz-trash {
+  background: none;
+  border: 1px solid #e2d6c8;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 16px;
+  line-height: 1;
+  color: #a33b3b;
+  cursor: pointer;
+}
+.hz-owner-confirm { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.hz-danger {
+  background: #a33b3b;
+  color: #fff;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font: inherit;
+  cursor: pointer;
+}

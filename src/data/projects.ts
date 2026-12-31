@@ -59,9 +59,31 @@ export async function renameProject(projectId: string, name: string): Promise<vo
   if (error) throw error;
 }
 
+// A project holds the survey, the regions and every quantity, so deleting it
+// moves it to the bin for 30 days rather than removing it: the database decides
+// who may delete what, and a restore brings the whole takeoff back.
 export async function deleteProject(projectId: string): Promise<void> {
-  const { error } = await client().from('projects').delete().eq('id', projectId);
+  const { error } = await client().rpc('delete_project', { p_project: projectId });
   if (error) throw error;
+}
+
+export async function restoreProject(projectId: string): Promise<void> {
+  const { error } = await client().rpc('restore_project', { p_project: projectId });
+  if (error) throw error;
+}
+
+export interface BinnedProject {
+  id: string;
+  name: string;
+  owner_email: string;
+  deleted_at: string;
+  days_left: number;
+}
+
+export async function listProjectBin(): Promise<BinnedProject[]> {
+  const { data, error } = await client().rpc('project_bin');
+  if (error) throw error;
+  return (data || []) as BinnedProject[];
 }
 
 export async function archiveProject(projectId: string): Promise<void> {

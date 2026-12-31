@@ -34,14 +34,21 @@ export function OwnerPanel({
   onClose,
   onChanged,
   onOpen,
+  onDeleteProject = async () => undefined,
+  canDeleteAny = false,
+  myEmail = '',
 }: {
   overview: OrgOverview;
   onClose: () => void;
   onChanged: () => Promise<void>;
   onOpen: (project: OrgProject) => void;
+  onDeleteProject?: (projectId: string) => Promise<void>;
+  canDeleteAny?: boolean;
+  myEmail?: string;
 }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmProject, setConfirmProject] = useState<OrgProject | null>(null);
   const [job, setJob] = useState<MemberJob>('engineer');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
@@ -282,7 +289,41 @@ export function OwnerPanel({
                   <button type="button" className="hz-projects-btn" onClick={() => onOpen(project)}>
                     افتح للمراجعة
                   </button>
+                  {(canDeleteAny || (myEmail && project.owner_email === myEmail)) && (
+                    <button
+                      type="button"
+                      className="hz-trash"
+                      aria-label={`احذف ${project.name}`}
+                      title="احذف المشروع"
+                      onClick={() => setConfirmProject(project)}
+                    >
+                      🗑
+                    </button>
+                  )}
                 </div>
+                {confirmProject && confirmProject.id === project.id && (
+                  <div className="hz-owner-confirm">
+                    <span className="hz-hint">
+                      هيتحذف «{confirmProject.name}» وكل المناطق والكميات اللي جواه — هيروح سلة المحذوفات ويرجع منه ٣٠ يوم.
+                    </span>
+                    <div className="hz-owner-actions">
+                      <button
+                        type="button"
+                        className="hz-danger"
+                        onClick={async () => {
+                          const target = confirmProject;
+                          setConfirmProject(null);
+                          await onDeleteProject(target.id);
+                        }}
+                      >
+                        احذف
+                      </button>
+                      <button type="button" className="hz-projects-btn" onClick={() => setConfirmProject(null)}>
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
             {projects.length ? null : <span className="hz-hint">لسه مفيش مشاريع.</span>}
