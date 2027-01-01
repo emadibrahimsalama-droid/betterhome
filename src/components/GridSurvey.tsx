@@ -3,7 +3,7 @@
 // the site can be checked against the paper before anything is priced.
 
 import { useMemo, useRef, useState } from 'react';
-import { gridCalc, fmt } from '../lib/calc';
+import { gridCalc, fmt, parseNum } from '../lib/calc';
 import { parseSdr, parseDxfBoundary, parseBoundaryText, parseLandXml, boundaryArea } from '../lib/survey';
 
 const SIZES = ['1', '2', '5', '10', '20'];
@@ -48,9 +48,13 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   }
   const g = gridCalc(value);
   const grid = g.grid;
+  // a survey with no design level anywhere has nothing to measure against: said
+  // out loud instead of measuring the site against its own mean ground
+  const designMissing = Boolean(g.survey) && !Number.isFinite(Number(g.design))
+    && !(g.regions || []).some((region: any) => Number.isFinite(Number(region.design)) || region.method === "surface");
 
   const plan = useMemo(() => {
-    if (!grid) return null;
+    if (!grid || !grid.cols || !grid.rows) return null;
     const cellPx = Math.max(14, Math.min(34, Math.floor(560 / Math.max(grid.cols, grid.rows))));
     return { cellPx, width: grid.cols * cellPx, height: grid.rows * cellPx };
   }, [grid]);
@@ -383,6 +387,14 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
                   </label>
                 </div>
                 <p className="hz-hint">لو الكيبورد مافيهوش علامة سالب، اكتب 3 وبعدين اضغط ± يبقى ‎-3.</p>
+                {String(region.design ?? '').trim() !== '' && !Number.isFinite(parseNum(region.design)) && (
+                  <p className="hz-survey-warn" role="alert">
+                    المنسوب «{String(region.design)}» مش رقم مقروء، فمفيش حساب عليه. اكتبه أرقام بس، أو اكتب 3 واضغط ±.
+                  </p>
+                )}
+                {String(region.design ?? '').trim() === '' && (
+                  <p className="hz-hint">منسوب التصميم غير محدد — مفيش حفر ولا ردم لحد ما تكتبه.</p>
+                )}
 
                 <div className="hz-survey-import">
                   <label className="hz-file-btn">
@@ -492,12 +504,18 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
             )}
           </div>
 
-          <div className="hz-grid-out hz-survey-out">
-            <span>المساحة <b>{fmt(g.area, 0)}</b> م²</span>
-            <span>حفر <b>{fmt(g.cut, 2)}</b> م³</span>
-            <span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>
-            <span>{g.net >= 0 ? 'حفر صافي' : 'ردم صافي'} <b>{fmt(Math.abs(g.net), 2)}</b> م³</span>
-          </div>
+          {designMissing ? (
+            <p className="hz-survey-warn" role="status">
+              منسوب التصميم غير محدد: مفيش حفر ولا ردم يتحسبوا. اكتب منسوب المنطقة، أو منسوب القسم لو الموقع كله على منسوب واحد.
+            </p>
+          ) : (
+            <div className="hz-grid-out hz-survey-out">
+              <span>المساحة <b>{fmt(g.area, 0)}</b> م²</span>
+              <span>حفر <b>{fmt(g.cut, 2)}</b> م³</span>
+              <span>ردم <b>{fmt(g.fill, 2)}</b> م³</span>
+              <span>{g.net >= 0 ? 'حفر صافي' : 'ردم صافي'} <b>{fmt(Math.abs(g.net), 2)}</b> م³</span>
+            </div>
+          )}
 
           {region && region.designSurface && (
             <p className="hz-hint">

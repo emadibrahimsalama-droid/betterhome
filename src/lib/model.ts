@@ -419,7 +419,18 @@ export function reportModelFrom(norm, projectName, dateLabel, stamp?: { author?:
       const g = part.grid || {};
       if (g.survey && g.grid) {
         plan = g.grid;
-        planMeta = { size: g.size, design: g.design, cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area, bounded: g.bounded, boundaryPoints: (g.boundary || []).length, boundaryArea: g.boundaryArea, gridCut: g.gridCut, gridFill: g.gridFill,
+        const levels = (g.regionDesigns || [])
+          .filter((region) => region && region.design !== "" && region.design !== null && region.design !== void 0 && Number.isFinite(Number(region.design)))
+          .map((region) => Number(region.design));
+        // the header carries the level the numbers were measured against, named
+        // per region when the site has more than one, and says so plainly when
+        // there is no level at all
+        const designText = g.designMissing || !Number.isFinite(Number(g.design))
+          ? (levels.length > 1
+              ? `\u0645\u0646\u0627\u0633\u064A\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${levels.map((value) => `${fmt(value, 3)} \u0645`).join(" \xB7 ")}`
+              : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F`)
+          : `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${fmt(Number(g.design), 3)} \u0645`;
+        planMeta = { size: g.size, design: g.design, designText, designMissing: Boolean(g.designMissing), cells: g.cells, outside: g.cellsOutside, cut: g.cut, fill: g.fill, net: g.net, area: g.area, bounded: g.bounded, boundaryPoints: (g.boundary || []).length, boundaryArea: g.boundaryArea, gridCut: g.gridCut, gridFill: g.gridFill,
           check: (g.regions || []).filter((region) => region.checkDiff > 0)
             .map((region) => `${region.name}: ${fmt(region.cut, 2)} \u0628\u062F\u0644 ${fmt(region.checkCut, 2)} (${region.checkDiff.toFixed(2)}%)`)
             .join(" \xB7 ") };

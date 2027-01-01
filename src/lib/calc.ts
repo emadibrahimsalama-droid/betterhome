@@ -25,6 +25,10 @@ export function parseNum(raw) {
   const arabic = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
   const persian = "\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9";
   text = text.replace(/[٠-٩]/g, (d) => String(arabic.indexOf(d))).replace(/[۰-۹]/g, (d) => String(persian.indexOf(d))).replace(/[٫،]/g, ".").replace(/[\s\u00a0]/g, "");
+  // a typographic minus (−, –, —) is a minus sign, not an unreadable character:
+  // some Arabic keyboards produce one, and reading it as garbage used to drop
+  // the whole design level without a word
+  text = text.replace(/[\u2212\u2013\u2014]/g, "-");
   if (text.indexOf(",") !== -1) {
     text = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, "") : text.replace(/,/g, ".");
   }
@@ -647,7 +651,10 @@ export function gridCalc(data) {
   const bounds = surveyBounds(survey);
   const size = parseNum(d.gridSize) || 5;
   const designTyped = parseNum(d.design);
-  const design = Number.isFinite(designTyped) ? designTyped : bounds ? bounds.avgZ : NaN;
+  // no silent fallback to the mean ground: a design level that was not typed is
+  // missing, and the app says so instead of measuring the site against its own
+  // average and printing that average as if it were the design
+  const design = Number.isFinite(designTyped) ? designTyped : NaN;
   const boundary = boundaryPoints(d.boundary);
   // the takeoff follows Civil 3D: the TIN over the shots, clipped to the plot
   // boundary, against the design plane. The cell grid stays as the drawing and
@@ -735,9 +742,13 @@ export function gridCalc(data) {
       ? computeGrid(survey, size, gridDesign, clipPolys.length ? clipPolys : boundary)
       : null;
 
+  // nothing anywhere to measure against: no region level and no section level
+  const designMissing = survey.length >= 3 && !computed && !(tin && (tin.cut > 0 || tin.fill > 0))
+    && !regionDefs.some((region) => Number.isFinite(region.design) || Boolean(region.designSurface));
+
   if (computed) {
-    const cut = tin ? tin.cut : computed.cutTotal;
-    const fill = tin ? tin.fill : computed.fillTotal;
+    const cut = tin ? tin.cut : computed ? computed.cutTotal : 0;
+    const fill = tin ? tin.fill : computed ? computed.fillTotal : 0;
     const buy = cut * (1 + factor / 100);
     return {
       count: survey.length,
@@ -759,13 +770,15 @@ export function gridCalc(data) {
       survey: true,
       points: survey,
       bounds,
-      size: computed.size,
+      size: computed ? computed.size : size,
       design: regionDefs.length === 1 ? regionDefs[0].design : design,
-      cells: computed.cellsInside,
-      cellsOutside: computed.cellsOutside,
-      grid: computed as GridResult,
-      minGround: tin ? tin.minGround : computed.minGround,
-      maxGround: tin ? tin.maxGround : computed.maxGround,
+      designMissing,
+      regionDesigns: regionDefs.map((region) => ({ name: region.name, design: region.design, surface: Boolean(region.designSurface) })),
+      cells: computed ? computed.cellsInside : 0,
+      cellsOutside: computed ? computed.cellsOutside : 0,
+      grid: computed ? (computed as GridResult) : null,
+      minGround: tin ? tin.minGround : computed ? computed.minGround : 0,
+      maxGround: tin ? tin.maxGround : computed ? computed.maxGround : 0,
       tin: tin as TinResult | null,
       regions: regionResults.map((region, index) => ({
         ...region,
@@ -778,9 +791,9 @@ export function gridCalc(data) {
       boundaryArea: boundaryArea(boundary),
       // the grid is the drawing; the TIN is the number. Kept apart so the panel
       // can say which one it is showing.
-      gridCut: computed.cutTotal,
-      gridFill: computed.fillTotal,
-      gridArea: computed.area
+      gridCut: computed ? computed.cutTotal : 0,
+      gridFill: computed ? computed.fillTotal : 0,
+      gridArea: computed ? computed.area : 0
     };
   }
 
