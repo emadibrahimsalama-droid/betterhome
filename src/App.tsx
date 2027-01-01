@@ -591,7 +591,7 @@ export function App() {
   const totalOf = useCallback((doc: any) => grandTotal(normalize(doc)).cost, []);
   const {
     data, setData, status: syncStatus, error: syncError, savedAt,
-    project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent, saveNow,
+    project, projects, switchProject, createNewProject, renameCurrent, deleteCurrent, saveNow, backupAt,
   } = useTakeoffProject(EMPTY, totalOf);
   const [org, setOrg] = useState<OrgOverview | null>(null);
   const [binned, setBinned] = useState<Array<{ id: string; name: string; owner_email: string; days_left: number }>>([]);
@@ -679,7 +679,7 @@ export function App() {
     syncStatus === 'loading' ? 'بيحمّل من حسابك…'
     : syncStatus === 'saving' ? 'بيتحفظ…'
     : syncStatus === 'saved' ? 'محفوظ على حسابك'
-    : syncStatus === 'conflict' ? 'فيه نسخة على الجهاز ونسخة على حسابك — مش متطابقين، ومفيش حاجة اتكتبت'
+    : syncStatus === 'conflict' ? `فيه نسخة على الجهاز ونسخة على حسابك — مش متطابقين، ومفيش حاجة اتكتبت. نسخة الجهاز محفوظة على المتصفح${backupAt ? ` (${backupAt.slice(0, 16).replace('T', ' ')} UTC)` : ''}`
     : syncStatus === 'error' ? 'فيه تغييرات مش محفوظة'
     : 'مش محفوظ لسه — النسخة دي على الجهاز بس';
   const saveAction = syncStatus === 'saving' ? 'بيتحفظ…' : syncStatus === 'error' ? 'حاول تاني' : 'حفظ على حسابي';

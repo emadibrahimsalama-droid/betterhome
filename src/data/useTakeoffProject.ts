@@ -24,7 +24,8 @@ import {
   saveProjectDoc,
   type ProjectSummary,
 } from './projects';
-import { fromWire, toWire, SECTION_ORDER, type AppDoc } from './doc';
+import { fromWire, toWire, type AppDoc } from './doc';
+import { countLines, decideOpen, docBody, hasDoc } from './saveDecision';
 import { useAuth } from '../auth/AuthProvider';
 
 export type SyncStatus =
@@ -45,6 +46,9 @@ export interface ProjectState {
   project: ProjectSummary | null;
   projects: ProjectSummary[];
   savedAt: string | null;
+  // when the device's own copy was set aside because the account had a
+  // different one
+  backupAt: string | null;
   reload: () => Promise<void>;
   saveNow: () => Promise<void>;
   switchProject: (id: string) => Promise<void>;
@@ -56,29 +60,6 @@ export interface ProjectState {
 const PROJECT_KEY = 'hasr-shamel.project';
 const LOCAL_KEY = 'unified-takeoff.v1';
 const NEW_PROJECT_NAME = 'مشروع جديد';
-
-/** does this document hold anything a person typed? */
-export function hasDoc(doc: AppDoc | null): boolean {
-  if (!doc) return false;
-  return SECTION_ORDER.some((id) => {
-    const section = (doc as any)[id];
-    if (!section || typeof section !== 'object') return false;
-    if ((section.brackets || []).some((bracket: any) => (bracket?.lines || []).length > 0)) return true;
-    return Object.keys(section).some((key) => {
-      if (key === 'brackets' || key === 'activeId') return false;
-      const value = section[key];
-      if (value === null || value === undefined || value === '') return false;
-      if (typeof value === 'object') return Object.keys(value).length > 0;
-      return true;
-    });
-  });
-}
-
-/** the part of the wire document that carries what he typed */
-function docBody(doc: AppDoc, project: ProjectSummary): string {
-  const wire = toWire(doc, project as any);
-  return JSON.stringify({ sections: wire.sections, brackets: wire.brackets, lines: wire.lines });
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -92,6 +73,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [backup, setBackup] = useState<string | null>(null);
 
   const hydrated = useRef(false);
   const lastSent = useRef<string>('');
@@ -163,35 +145,27 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
       setError(null);
       const wire = await loadProjectDoc(summary.id);
       const remote = fromWire(wire);
-      const remoteHas = hasDoc(remote);
       const stored = readLocalRaw(summary.id);
       const device = stored ?? local;
-      const deviceHas = hasDoc(device);
 
       hydrated.current = false;
       conflictRef.current = false;
 
-      let next: AppDoc;
-      let after: SyncStatus;
-      if (remoteHas) {
-        // the account is the copy that counts; a different copy on this device
-        // is never written over it
-        next = remote!;
-        after = deviceHas && docBody(device, summary) !== docBody(remote!, summary) ? 'conflict' : 'saved';
-        if (after === 'conflict') conflictRef.current = true;
-      } else if (deviceHas) {
-        // the account has nothing at all: this device's copy is the work
-        next = device;
-        after = 'unsaved';
-      } else {
-        next = remote ?? device;
-        after = 'saved';
+      const decision = decideOpen(remote, device, summary);
+      const next = decision.next;
+      const after: SyncStatus = decision.status;
+      if (decision.conflict) {
+        setBackup(keepDeviceCopy(summary.id, device));
+        conflictRef.current = true;
       }
 
       setDataState(next);
       dataRef.current = next;
-      writeLocal(next, summary.id);
-      lastSent.current = remoteHas ? docBody(remote!, summary) : '';
+      // in a conflict the device keeps its own copy untouched until the user
+      // decides; everywhere else the copy on the device follows the screen
+      if (!conflictRef.current) writeLocal(next, summary.id);
+      setBackup(conflictRef.current ? backupAt(summary.id) : null);
+      lastSent.current = hasDoc(remote) && !decision.upload ? docBody(remote!, summary) : '';
       setSavedAt(summary.updated_at ?? null);
       hydrated.current = true;
       setStatus(after);
@@ -199,7 +173,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
       // the account has no document and the device does: put it on the account
       // now, and only say "saved" if that write succeeded. The copy is marked as
       // sent first so the write-behind effect does not race a second write.
-      if (!remoteHas && deviceHas) {
+      if (decision.upload) {
         lastSent.current = docBody(next, summary);
         await pushDoc(next, summary);
       }
@@ -396,6 +370,7 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
     project,
     projects,
     savedAt,
+    backupAt: backup,
     reload,
     saveNow,
     switchProject,
@@ -403,6 +378,34 @@ export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => nu
     renameCurrent,
     deleteCurrent,
   };
+}
+
+/** keep the device's copy, with the moment it was kept, before anything replaces it */
+function keepDeviceCopy(projectId: string, doc: AppDoc): string {
+  const at = new Date().toISOString();
+  try {
+    window.localStorage.setItem(LOCAL_KEY + '.' + projectId + '.device', JSON.stringify({ at, doc }));
+  } catch {
+    /* private mode: nothing to keep it in */
+  }
+  return at;
+}
+
+export function deviceBackup(projectId: string): { at: string; doc: AppDoc } | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_KEY + '.' + projectId + '.device');
+    if (!raw) return null;
+    const value = JSON.parse(raw);
+    if (value && value.doc) return { at: String(value.at || ''), doc: value.doc as AppDoc };
+    return { at: '', doc: value as AppDoc };
+  } catch {
+    return null;
+  }
+}
+
+function backupAt(projectId: string): string | null {
+  const backup = deviceBackup(projectId);
+  return backup ? backup.at || '' : null;
 }
 
 function readLocalRaw(projectId: string): AppDoc | null {
