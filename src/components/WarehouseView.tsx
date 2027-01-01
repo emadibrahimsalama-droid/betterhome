@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { FileButton, FileCard } from '../ui/FileKit';
+import { listCostProjects } from '../data/cost';
 import {
   addItem,
   addMovement,
@@ -68,6 +69,9 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const [tab, setTab] = useState<'items' | 'log' | 'report'>('items');
+  // the projects an issue can name: the company's list, so a manager can send
+  // material to a project they did not create
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<{ item: WarehouseItem; kind: 'in' | 'out' } | null>(null);
   const [voidFor, setVoidFor] = useState<string>('');
@@ -145,7 +149,19 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     void refresh();
+    // the project picker on the issue form: loaded once, and a failure leaves it
+    // empty rather than blocking the store
+    listCostProjects().then(setProjects).catch(() => setProjects([]));
   }, []);
+
+  // the project the app has open, so an issue defaults to it
+  const currentProject = (() => {
+    try {
+      return window.localStorage.getItem('hasr-shamel.project') || '';
+    } catch {
+      return '';
+    }
+  })();
 
   const items = state?.items || [];
   const movements = state?.movements || [];
@@ -179,10 +195,12 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
     setBusy('');
   }
 
-  async function submitMovement(values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string }) {
+  async function submitMovement(values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string; projectId: string; price: string }) {
     if (!form) return;
     const qty = Number(String(values.qty).replace(',', '.'));
     if (!Number.isFinite(qty) || qty <= 0) { setNote('اكتب كمية أكبر من صفر'); return; }
+    if (form.kind === 'out' && !values.projectId) { setNote('اختار المشروع اللي المادة رايحة له'); return; }
+    const price = Number(String(values.price).replace(',', '.'));
     await run(
       'move',
       async () => {
@@ -195,6 +213,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
           supplier: values.supplier,
           note: values.note,
           on: values.on || today,
+          projectId: form.kind === 'out' ? values.projectId : null,
+          unitPrice: form.kind === 'in' && Number.isFinite(price) && price > 0 ? price : null,
         });
         setForm(null);
         setNote(`${form.kind === 'in' ? 'اتسجل وارد' : 'اتسجل منصرف'} ${qtyText(qty)} ${form.item.unit} — الرصيد المتبقي ${qtyText(result.remaining)} ${form.item.unit}`);
@@ -401,6 +421,8 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                       item={form.item}
                       engineers={engineers}
                       places={places}
+                      projects={projects}
+                      currentProject={currentProject}
                       today={today}
                       busy={busy === 'move'}
                       onCancel={() => setForm(null)}
@@ -445,6 +467,12 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
                   {row.engineer && <span>استلم: {row.engineer}</span>}
                   {row.place && <span>مكان الصرف: {row.place}</span>}
                   {row.supplier && <span>المورد: {row.supplier}</span>}
+                  {row.kind === 'out' && (
+                    row.project
+                      ? <span>المشروع: {row.project}</span>
+                      : <span className="hz-wh-move-void">من غير مشروع — مش محسوب في تكلفة أي مشروع</span>
+                  )}
+                  {row.unit_price ? <span>سعر الوحدة: {qtyText(row.unit_price)} ج.م</span> : null}
                   <span>سجّلها: {row.created_by_name || row.created_by_email || '—'}</span>
                 </div>
                 {row.note && <p className="hz-wh-move-note">{row.note}</p>}
@@ -947,6 +975,8 @@ function MovementForm({
   item,
   engineers,
   places,
+  projects,
+  currentProject,
   today,
   busy,
   onSubmit,
@@ -958,7 +988,9 @@ function MovementForm({
   places: string[];
   today: string;
   busy: boolean;
-  onSubmit: (values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string }) => void;
+  projects: { id: string; name: string }[];
+  currentProject: string;
+  onSubmit: (values: { qty: string; engineer: string; place: string; supplier: string; note: string; on: string; projectId: string; price: string }) => void;
   onCancel: () => void;
 }) {
   const [qty, setQty] = useState('');
@@ -967,6 +999,10 @@ function MovementForm({
   const [supplier, setSupplier] = useState('');
   const [note, setNote] = useState('');
   const [on, setOn] = useState(today);
+  // an issue names its project, and a delivery carries the price of its batch:
+  // those two are what turn a quantity in the store into a cost on a project
+  const [projectId, setProjectId] = useState(currentProject || (projects[0] ? projects[0].id : ''));
+  const [price, setPrice] = useState('');
   return (
     <div className="hz-wh-form">
       <span className="hz-label">{kind === 'in' ? `وارد ${item.name}` : `منصرف ${item.name}`}</span>
@@ -994,11 +1030,24 @@ function MovementForm({
           </label>
         </div>
       )}
+      {kind === 'out' && (
+        <label className="hz-field hz-field-wide">
+          <span className="hz-label">المشروع اللي المادة رايحة له</span>
+          <select className="hz-input" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">— اختار المشروع —</option>
+            {projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      )}
       {kind === 'in' && (
         <div className="hz-fields">
           <label className="hz-field">
             <span className="hz-label">المورد (اختياري)</span>
             <input className="hz-input" value={supplier} onChange={(event) => setSupplier(event.target.value)} />
+          </label>
+          <label className="hz-field">
+            <span className="hz-label">سعر الوحدة (ج.م) — سعر الفاتورة</span>
+            <input className="hz-input" inputMode="decimal" dir="ltr" value={price} placeholder="اختياري" onChange={(event) => setPrice(event.target.value)} />
           </label>
           <label className="hz-field">
             <span className="hz-label">مكان التوريد (اختياري)</span>
@@ -1014,7 +1063,7 @@ function MovementForm({
         <FileButton
           variant="primary"
           disabled={busy}
-          onClick={() => onSubmit({ qty, engineer, place, supplier, note, on })}
+          onClick={() => onSubmit({ qty, engineer, place, supplier, note, on, projectId, price })}
         >
           {busy ? 'بيتحفظ...' : 'سجّل الحركة'}
         </FileButton>

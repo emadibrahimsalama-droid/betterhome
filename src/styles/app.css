@@ -1234,3 +1234,35 @@ body {
 .hz-wh-count .hz-input {
   max-width: 110px;
 }
+
+/* التكلفة الفعلية قصاد المقايسة */
+.hz-cost-table { display: flex; flex-direction: column; gap: 2px; border: 1px solid #e7e5e4; border-radius: 10px; padding: 8px; background: #fff; }
+.hz-cost-head, .hz-cost-row { display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr .7fr; gap: 8px; align-items: center; padding: 7px 8px; }
+.hz-cost-head { font-size: 10.5px; color: #78716c; border-bottom: 1px solid #eee9e4; }
+.hz-cost-head span:nth-child(n+2), .hz-cost-row span:nth-child(n+2) { text-align: left; font-variant-numeric: tabular-nums; }
+.hz-cost-row { font-size: 12px; color: #1c1917; border-bottom: 1px solid #f2ede8; background: transparent; border-left: 0; border-right: 0; border-top: 0; width: 100%; font-family: inherit; text-align: right; }
+.hz-cost-row:last-child { border-bottom: 0; }
+.hz-cost-row.is-link { cursor: pointer; }
+.hz-cost-row.is-link:hover { background: #faf7f4; }
+.hz-cost-row.is-over span:last-child, .hz-cost-row.is-over span:nth-child(4) { color: #a3432a; }
+.hz-note.is-warn { color: #a3432a; }
+@media (max-width: 560px) {
+  .hz-cost-head, .hz-cost-row { grid-template-columns: 1.6fr 1fr 1fr; font-size: 11px; }
+  .hz-cost-head span:nth-child(n+4), .hz-cost-row span:nth-child(n+4) { display: none; }
+}
+.hz-cost-entries { display: flex; flex-direction: column; gap: 6px; }
+.hz-cost-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #e7e5e4; border-radius: 10px; background: #fff; border-right: 3px solid #0f6b5f; }
+.hz-cost-entry-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.hz-cost-entry-label { color: #1c1917; font-weight: 600; }
+.hz-cost-entry-head b { font-size: 14px; font-variant-numeric: tabular-nums; color: #0f6b5f; }
+.hz-cost-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 10.5px; color: #78716c; }
+.hz-cost-entry-meta .file-button { font-size: 10.5px; padding: 2px 8px; }
+@media (max-width: 560px) {
+  .hz-wh-summary { flex-wrap: wrap; }
+  .hz-wh-stat { min-width: 46%; }
+}
+/* the 330px width the takeoff form gives its field rows is a row layout; inside
+   the store's vertical form it became a 330px-tall row with the fields floating
+   in it. The store form keeps its own natural height. */
+.hz-wh-form .hz-fields,
+.hz-wh-form .hz-fields-3 { flex: 0 0 auto; }

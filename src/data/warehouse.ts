@@ -18,6 +18,8 @@ export interface WarehouseItem {
   remaining: number;
   movements: number;
   last_movement_at: string | null;
+  // the price stored on the item, used for a delivery entered without one
+  price?: number | null;
 }
 
 export interface WarehouseMovement {
@@ -40,6 +42,10 @@ export interface WarehouseMovement {
   voided: boolean;
   pending_request: boolean;
   request_id: string | null;
+  // which project the issue fed, and what its batch cost
+  project_id?: string | null;
+  project?: string | null;
+  unit_price?: number | null;
 }
 
 export type WarehouseJob = 'engineer' | 'storekeeper' | null;
@@ -430,6 +436,10 @@ export async function addMovement(input: {
   supplier?: string;
   note?: string;
   on?: string;
+  // the project an issue fed: without it the material cannot be costed
+  projectId?: string | null;
+  // the purchase price of a delivery, which is what values the batches after it
+  unitPrice?: number | null;
 }): Promise<{ id: string; remaining: number }> {
   const { data, error } = await client().rpc('warehouse_add_movement', {
     p_item_id: input.itemId,
@@ -440,6 +450,8 @@ export async function addMovement(input: {
     p_supplier: input.supplier || null,
     p_note: input.note || null,
     p_on: input.on || null,
+    p_project_id: input.projectId || null,
+    p_unit_price: input.unitPrice === null || input.unitPrice === void 0 ? null : input.unitPrice,
   });
   if (error) fail(error);
   const result = data as { id: string; remaining: number };
