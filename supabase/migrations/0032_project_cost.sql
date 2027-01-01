@@ -114,15 +114,17 @@ with ledger as (
     from public.warehouse_movements m
 ),
 batches as (
-    select item_id, id, in_end, in_end - qty as in_start, coalesce(unit_price, i.price) as price
+    select l.item_id, l.id, l.in_end, l.in_end - l.qty as in_start,
+           coalesce(l.unit_price, i.price) as price
     from ledger l
     join public.warehouse_items i on i.id = l.item_id
     where l.kind = 'in'
 ),
 issues as (
-    select item_id, id, project_id, org_id, out_end, out_end - qty as out_start, occurred_on
-    from ledger
-    where kind = 'out'
+    select l.item_id, l.id, l.project_id, l.org_id, l.out_end,
+           l.out_end - l.qty as out_start, l.occurred_on
+    from ledger l
+    where l.kind = 'out'
 )
 select
     s.id as movement_id,

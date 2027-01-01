@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ICON_DATA_URI } from './lib/icon';
 import { BRAND } from './brand';
+import { arError } from './lib/errors';
 import { lineDetail, lineTitle, normalize, reportModelFrom } from './lib/model';
 import { useAuth } from './auth/AuthProvider';
 import { useTakeoffProject } from './data/useTakeoffProject';
@@ -571,7 +572,7 @@ function PasswordForm({ title, note, onClose }: { title: string; note: string; o
       setMsg("تم حفظ كلمة السر. ادخل بيها من شاشة الدخول.");
       if (onClose) onClose();
     } catch (error) {
-      setMsg(String(error && error.message ? error.message : error));
+      setMsg(arError(error));
     }
     setBusy(false);
   }

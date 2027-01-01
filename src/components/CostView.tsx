@@ -17,6 +17,7 @@ import {
   type ProjectCostRow,
   type ProjectExpense,
 } from '../data/cost';
+import { arError } from '../lib/errors';
 
 function moneyText(value: number | null | undefined): string {
   const n = Number(value) || 0;
@@ -60,7 +61,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
       setRows(list);
       setError('');
     } catch (problem: any) {
-      setError(String(problem?.message || problem));
+      setError(arError(problem));
     } finally {
       setLoading(false);
     }
@@ -76,7 +77,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
     } catch (problem: any) {
       setCost(null);
       setExpenses([]);
-      setError(String(problem?.message || problem));
+      setError(arError(problem));
     }
     setBusy('');
   }
@@ -296,7 +297,7 @@ function ExpenseBlock({
       setNote('');
       await onChanged(`اتسجل ${kind === 'labour' ? 'مصنعية' : 'مصروف'} بمبلغ ${moneyText(value)} ج.م`);
     } catch (problem: any) {
-      setMsg(String(problem?.message || problem));
+      setMsg(arError(problem));
     }
     setBusy('');
   }
@@ -307,7 +308,7 @@ function ExpenseBlock({
       await deleteProjectExpense(row.id);
       await onChanged('اتحذف القيد');
     } catch (problem: any) {
-      await onChanged(String(problem?.message || problem));
+      await onChanged(arError(problem));
     }
     setBusy('');
   }

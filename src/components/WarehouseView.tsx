@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileButton, FileCard } from '../ui/FileKit';
 import { listCostProjects } from '../data/cost';
+import { arError } from '../lib/errors';
 import {
   addItem,
   addMovement,
@@ -188,9 +189,11 @@ export function WarehouseView({ onClose }: { onClose: () => void }) {
     try {
       await work();
       await refresh();
-      setNote(done);
+      // what the action itself said stands; `done` only replaces it when the
+      // caller has a line of its own
+      if (done) setNote(done);
     } catch (problem: any) {
-      setNote(String(problem?.message || problem));
+      setNote(arError(problem));
     }
     setBusy('');
   }
