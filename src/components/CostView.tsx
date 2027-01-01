@@ -170,7 +170,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
                 </p>
               )}
 
-              <div className="hz-cost-table">
+              <div className="hz-cost-table is-items">
                 <div className="hz-cost-head">
                   <span>الصنف</span>
                   <span>الكمية</span>
@@ -215,7 +215,7 @@ export function CostView({ onClose }: { onClose: () => void }) {
         {rows.length === 0 && <p className="hz-hint">مفيش مشاريع لسه.</p>}
 
         {rows.length > 0 && (
-          <div className="hz-cost-table">
+          <div className="hz-cost-table is-list">
             <div className="hz-cost-head">
               <span>المشروع</span>
               <span>المقايسة</span>
@@ -233,11 +233,11 @@ export function CostView({ onClose }: { onClose: () => void }) {
                   key={row.id}
                   onClick={() => open(row.id)}
                 >
-                  <span>{row.name}</span>
-                  <span dir="ltr">{moneyText(row.takeoff)}</span>
-                  <span dir="ltr">{moneyText(row.actual)}</span>
-                  <span dir="ltr">{diffText(diff)}</span>
-                  <span dir="ltr">{pctText(pct)}</span>
+                  <span className="hz-cost-cell is-name">{row.name}</span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">المقايسة</i><b dir="ltr">{moneyText(row.takeoff)}</b></span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">الفعلي</i><b dir="ltr">{moneyText(row.actual)}</b></span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">الفرق</i><b dir="ltr">{diffText(diff)}</b></span>
+                  <span className="hz-cost-cell"><i className="hz-cost-lbl">النسبة</i><b dir="ltr">{pctText(pct)}</b></span>
                 </button>
               );
             })}

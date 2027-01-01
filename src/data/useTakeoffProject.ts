@@ -7,6 +7,11 @@
 //
 // It also owns which project is open: a user can keep several takeoffs side by
 // side, and every switch flushes what is pending before it moves.
+//
+// One rule holds the whole file together: the screen never claims a copy is on
+// the account unless the account actually has it. A device copy that the server
+// does not have is uploaded when the server has nothing at all; when the server
+// has its own, different copy, nothing is written and the user is told.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isConfigured } from './supabase';
@@ -19,10 +24,18 @@ import {
   saveProjectDoc,
   type ProjectSummary,
 } from './projects';
-import { fromWire, toWire, type AppDoc } from './doc';
+import { fromWire, toWire, SECTION_ORDER, type AppDoc } from './doc';
 import { useAuth } from '../auth/AuthProvider';
 
-export type SyncStatus = 'local' | 'loading' | 'ready' | 'saving' | 'saved' | 'error';
+export type SyncStatus =
+  | 'local' // no account at all: nothing is kept anywhere but this device
+  | 'loading'
+  | 'ready'
+  | 'unsaved' // the account does not have this copy yet
+  | 'saving'
+  | 'saved' // the account accepted this exact copy
+  | 'conflict' // the device and the account both have a copy, and they differ
+  | 'error';
 
 export interface ProjectState {
   data: AppDoc;
@@ -33,6 +46,7 @@ export interface ProjectState {
   projects: ProjectSummary[];
   savedAt: string | null;
   reload: () => Promise<void>;
+  saveNow: () => Promise<void>;
   switchProject: (id: string) => Promise<void>;
   createNewProject: (name: string) => Promise<void>;
   renameCurrent: (name: string) => Promise<void>;
@@ -43,7 +57,34 @@ const PROJECT_KEY = 'hasr-shamel.project';
 const LOCAL_KEY = 'unified-takeoff.v1';
 const NEW_PROJECT_NAME = 'مشروع جديد';
 
-export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): ProjectState {
+/** does this document hold anything a person typed? */
+export function hasDoc(doc: AppDoc | null): boolean {
+  if (!doc) return false;
+  return SECTION_ORDER.some((id) => {
+    const section = (doc as any)[id];
+    if (!section || typeof section !== 'object') return false;
+    if ((section.brackets || []).some((bracket: any) => (bracket?.lines || []).length > 0)) return true;
+    return Object.keys(section).some((key) => {
+      if (key === 'brackets' || key === 'activeId') return false;
+      const value = section[key];
+      if (value === null || value === undefined || value === '') return false;
+      if (typeof value === 'object') return Object.keys(value).length > 0;
+      return true;
+    });
+  });
+}
+
+/** the part of the wire document that carries what he typed */
+function docBody(doc: AppDoc, project: ProjectSummary): string {
+  const wire = toWire(doc, project as any);
+  return JSON.stringify({ sections: wire.sections, brackets: wire.brackets, lines: wire.lines });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export function useTakeoffProject(initial: AppDoc, totalOf?: (doc: AppDoc) => number): ProjectState {
   const { user } = useAuth();
   const [data, setDataState] = useState<AppDoc>(() => readLocal('scratch', initial));
   const [status, setStatus] = useState<SyncStatus>(isConfigured ? 'loading' : 'local');
@@ -58,6 +99,8 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
   const pending = useRef<(() => Promise<void>) | null>(null);
   const projectRef = useRef<ProjectSummary | null>(null);
   const dataRef = useRef<AppDoc>(data);
+  const conflictRef = useRef(false);
+  const total = useCallback((doc: AppDoc) => (totalOf ? totalOf(doc) : 0), [totalOf]);
 
   const setData = useCallback((next: AppDoc | ((prev: AppDoc) => AppDoc)) => {
     setDataState((prev) => {
@@ -67,6 +110,38 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
       return value;
     });
   }, []);
+
+  /**
+   * Write one document to the account. Two short retries, then the error is
+   * kept and the screen says the changes are not saved.
+   */
+  const pushDoc = useCallback(
+    async (doc: AppDoc, target: ProjectSummary): Promise<boolean> => {
+      const wire = toWire(doc, target as any);
+      const serialised = docBody(doc, target);
+      const amount = Math.round(total(doc) * 100) / 100;
+      setStatus('saving');
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          await saveProjectDoc(target.id, wire, amount);
+          lastSent.current = serialised;
+          setSavedAt(new Date().toISOString());
+          setError(null);
+          setStatus('saved');
+          return true;
+        } catch (problem: any) {
+          if (attempt === 3) {
+            setError(String(problem?.message || problem));
+            setStatus('error');
+            return false;
+          }
+          await delay(attempt === 1 ? 1200 : 3500);
+        }
+      }
+      return false;
+    },
+    [total],
+  );
 
   /** write whatever is pending right now, so a switch cannot lose it */
   const flush = useCallback(async () => {
@@ -85,21 +160,51 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
       projectRef.current = summary;
       setProject(summary);
       setStatus('loading');
+      setError(null);
       const wire = await loadProjectDoc(summary.id);
       const remote = fromWire(wire);
-      const remoteHasData =
-        remote && Object.values(remote).some((section: any) => section?.brackets?.some((b: any) => b.lines?.length));
-      const next = remoteHasData ? remote! : readLocal(summary.id, local);
+      const remoteHas = hasDoc(remote);
+      const stored = readLocalRaw(summary.id);
+      const device = stored ?? local;
+      const deviceHas = hasDoc(device);
+
       hydrated.current = false;
+      conflictRef.current = false;
+
+      let next: AppDoc;
+      let after: SyncStatus;
+      if (remoteHas) {
+        // the account is the copy that counts; a different copy on this device
+        // is never written over it
+        next = remote!;
+        after = deviceHas && docBody(device, summary) !== docBody(remote!, summary) ? 'conflict' : 'saved';
+        if (after === 'conflict') conflictRef.current = true;
+      } else if (deviceHas) {
+        // the account has nothing at all: this device's copy is the work
+        next = device;
+        after = 'unsaved';
+      } else {
+        next = remote ?? device;
+        after = 'saved';
+      }
+
       setDataState(next);
       dataRef.current = next;
       writeLocal(next, summary.id);
-      lastSent.current = JSON.stringify(toWire(next, summary as any));
+      lastSent.current = remoteHas ? docBody(remote!, summary) : '';
       setSavedAt(summary.updated_at ?? null);
       hydrated.current = true;
-      setStatus('saved');
+      setStatus(after);
+
+      // the account has no document and the device does: put it on the account
+      // now, and only say "saved" if that write succeeded. The copy is marked as
+      // sent first so the write-behind effect does not race a second write.
+      if (!remoteHas && deviceHas) {
+        lastSent.current = docBody(next, summary);
+        await pushDoc(next, summary);
+      }
     },
-    [],
+    [pushDoc],
   );
 
   const refreshProjects = useCallback(async () => {
@@ -149,44 +254,59 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
 
   // write-behind, pinned to the project that was open when the change happened
   useEffect(() => {
-    if (!user || !hydrated.current || !projectRef.current) return;
+    if (!user || !hydrated.current || !projectRef.current || conflictRef.current) return;
     const target = projectRef.current;
-    const wire = toWire(data, target as any);
-    const serialised = JSON.stringify(wire);
+    const serialised = docBody(data, target);
     if (serialised === lastSent.current) return;
 
     if (timer.current) window.clearTimeout(timer.current);
     setStatus('saving');
 
     const run = async () => {
-      try {
-        await saveProjectDoc(target.id, wire, getTotal ? Math.round(getTotal() * 100) / 100 : 0);
-        lastSent.current = serialised;
-        setSavedAt(new Date().toISOString());
-        setStatus('saved');
-        setError(null);
-      } catch (err: any) {
-        setError(String(err?.message || err));
-        setStatus('error');
-        throw err;
-      }
+      await pushDoc(dataRef.current, target);
     };
 
     pending.current = run;
     timer.current = window.setTimeout(() => {
       timer.current = null;
       pending.current = null;
-      void run().catch(() => {});
+      void run();
     }, 700);
 
     return () => {
-      if (timer.current) window.clearTimeout(timer.current);
+      if (timer.current) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+      }
     };
-  }, [data, user, getTotal]);
+  }, [data, user, pushDoc]);
+
+  // a page can close at any moment: do not wait out the debounce
+  useEffect(() => {
+    const onHide = () => {
+      if (pending.current) void flush();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onHide();
+    };
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [flush]);
 
   const reload = useCallback(async () => {
     if (user) await hydrate(user.id);
   }, [user, hydrate]);
+
+  /** the manual save: write now, whether or not something looks changed */
+  const saveNow = useCallback(async () => {
+    if (!user || !projectRef.current || conflictRef.current) return;
+    await flush();
+    await pushDoc(dataRef.current, projectRef.current);
+  }, [flush, pushDoc, user]);
 
   const switchProject = useCallback(
     async (id: string) => {
@@ -277,6 +397,7 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
     projects,
     savedAt,
     reload,
+    saveNow,
     switchProject,
     createNewProject,
     renameCurrent,
@@ -284,15 +405,19 @@ export function useTakeoffProject(initial: AppDoc, getTotal?: () => number): Pro
   };
 }
 
-function readLocal(projectId: string, fallback: AppDoc): AppDoc {
+function readLocalRaw(projectId: string): AppDoc | null {
   try {
     const raw = window.localStorage.getItem(LOCAL_KEY + '.' + projectId);
-    if (!raw) return fallback;
+    if (!raw) return null;
     const value = JSON.parse(raw);
-    return value && typeof value === 'object' ? value : fallback;
+    return value && typeof value === 'object' ? (value as AppDoc) : null;
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+function readLocal(projectId: string, fallback: AppDoc): AppDoc {
+  return readLocalRaw(projectId) ?? fallback;
 }
 
 function writeLocal(value: AppDoc, projectId?: string) {

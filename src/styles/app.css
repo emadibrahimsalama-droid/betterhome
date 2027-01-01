@@ -1246,9 +1246,35 @@ body {
 .hz-cost-row.is-link:hover { background: #faf7f4; }
 .hz-cost-row.is-over span:last-child, .hz-cost-row.is-over span:nth-child(4) { color: #a3432a; }
 .hz-note.is-warn { color: #a3432a; }
+/* على الموبايل كل الأرقام بتفضل ظاهرة: الصف بيتحول لسطرين بلافتات صغيرة
+   بدل ما يخفي الفرق والنسبة */
+.hz-cost-lbl { display: none; }
+.hz-cost-cell b { font-weight: inherit; }
 @media (max-width: 560px) {
-  .hz-cost-head, .hz-cost-row { grid-template-columns: 1.6fr 1fr 1fr; font-size: 11px; }
-  .hz-cost-head span:nth-child(n+4), .hz-cost-row span:nth-child(n+4) { display: none; }
+  .hz-cost-table.is-items .hz-cost-head,
+  .hz-cost-table.is-items .hz-cost-row { grid-template-columns: 1.6fr 1fr 1fr; font-size: 11px; }
+  .hz-cost-table.is-list { border: 0; padding: 0; background: transparent; gap: 6px; }
+  .hz-cost-table.is-list .hz-cost-head { display: none; }
+  .hz-cost-table.is-list .hz-cost-row {
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: "name pct" "takeoff actual" "diff diff";
+    gap: 7px 10px;
+    padding: 10px;
+    border: 1px solid #e7e5e4;
+    border-radius: 10px;
+    background: #fff;
+  }
+  .hz-cost-table.is-list .hz-cost-row .hz-cost-cell:nth-child(1) { grid-area: name; }
+  .hz-cost-table.is-list .hz-cost-row .hz-cost-cell:nth-child(2) { grid-area: takeoff; }
+  .hz-cost-table.is-list .hz-cost-row .hz-cost-cell:nth-child(3) { grid-area: actual; }
+  .hz-cost-table.is-list .hz-cost-row .hz-cost-cell:nth-child(4) { grid-area: diff; }
+  .hz-cost-table.is-list .hz-cost-row .hz-cost-cell:nth-child(5) { grid-area: pct; }
+  .hz-cost-table.is-list .hz-cost-cell { text-align: right; }
+  .hz-cost-table.is-list .hz-cost-cell.is-name { font-weight: 700; font-size: 13.5px; }
+  .hz-cost-table.is-list .hz-cost-cell:nth-child(5) { text-align: left; }
+  .hz-cost-lbl { display: block; font-size: 10px; line-height: 1.2; font-style: normal; color: #78716c; margin-bottom: 2px; }
+  .hz-cost-cell b { display: block; font-size: 14px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hz-cost-table.is-list .hz-cost-cell.is-name { line-height: 1.3; }
 }
 .hz-cost-entries { display: flex; flex-direction: column; gap: 6px; }
 .hz-cost-entry { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #e7e5e4; border-radius: 10px; background: #fff; border-right: 3px solid #0f6b5f; }
@@ -1266,3 +1292,19 @@ body {
    in it. The store form keeps its own natural height. */
 .hz-wh-form .hz-fields,
 .hz-wh-form .hz-fields-3 { flex: 0 0 auto; }
+
+/* حالة الحفظ: الجملة اللي بتقول الحقيقة، وزرار حفظ في أي وقت */
+.hz-savebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 2px; padding: 7px 10px; border-radius: 10px; background: #f3efe9; border: 1px solid #e7e5e4; }
+.hz-savebar-text { font-size: 11.5px; color: #5c4133; line-height: 1.5; }
+.hz-savebar-btn { flex: 0 0 auto; font-family: inherit; font-size: 11.5px; font-weight: 700; color: #fff; background: #0f6b5f; border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.hz-savebar-btn:disabled { background: #a8a29e; cursor: default; }
+.hz-savebar[data-state="saved"] { background: #eef5f1; border-color: #cfe3da; }
+.hz-savebar[data-state="saved"] .hz-savebar-text { color: #0f6b5f; }
+.hz-savebar[data-state="unsaved"] { background: #fdf6e8; border-color: #ecdcbb; }
+.hz-savebar[data-state="unsaved"] .hz-savebar-text,
+.hz-savebar[data-state="saving"] .hz-savebar-text { color: #8a5a2b; }
+.hz-savebar[data-state="conflict"],
+.hz-savebar[data-state="error"] { background: #fbeeec; border-color: #e6c9c4; }
+.hz-savebar[data-state="conflict"] .hz-savebar-text,
+.hz-savebar[data-state="error"] .hz-savebar-text { color: #a33a2b; }
+.hz-savebar[data-state="conflict"] .hz-savebar-btn { background: #a8a29e; }
