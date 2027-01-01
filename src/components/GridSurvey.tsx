@@ -50,8 +50,7 @@ export function SurveyImport({ value, onChange }: { value: any; onChange: (patch
   const grid = g.grid;
   // a survey with no design level anywhere has nothing to measure against: said
   // out loud instead of measuring the site against its own mean ground
-  const designMissing = Boolean(g.survey) && !Number.isFinite(Number(g.design))
-    && !(g.regions || []).some((region: any) => Number.isFinite(Number(region.design)) || region.method === "surface");
+  const designMissing = Boolean((g as any).designMissing);
 
   const plan = useMemo(() => {
     if (!grid || !grid.cols || !grid.rows) return null;

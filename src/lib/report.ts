@@ -476,6 +476,11 @@ export function gridSheetRows(plan, meta) {
   rows.push([null, null, { v: "\u0645\u062E\u0637\u0637 \u0627\u0644\u0634\u0628\u0643\u0629 \u0648\u0627\u0644\u062D\u0641\u0631 \u0648\u0627\u0644\u0631\u062F\u0645", s: 2 }]);
   rows.push([null, null, { v: `\u0645\u0642\u0627\u0633 \u0627\u0644\u062E\u0627\u0646\u0629 ${num(meta.size, 0)} \xD7 ${num(meta.size, 0)} \u0645 \xB7 ${meta.designText || `\u0645\u0646\u0633\u0648\u0628 \u0627\u0644\u062A\u0635\u0645\u064A\u0645 ${num(meta.design, 3)} \u0645`}`, s: 1 }]);
   rows.push([null, null, { v: `\u062D\u0641\u0631 ${round2(meta.cut)} \u0645\xB3 \xB7 \u0631\u062F\u0645 ${round2(meta.fill)} \u0645\xB3 \xB7 \u0627\u0644\u0635\u0627\u0641\u064A ${round2(Math.abs(meta.net))} \u0645\xB3 ${meta.net >= 0 ? "\u062D\u0641\u0631" : "\u0631\u062F\u0645"} \xB7 \u0627\u0644\u0645\u0633\u0627\u062D\u0629 ${round2(meta.area)} \u0645\xB2`, s: 1 }]);
+  if (meta.gridCut || meta.gridFill) {
+    // the cell rows below are the grid estimate, not the TIN figure above: say so
+    // on its own line so the sheet never looks like it disagrees with itself
+    rows.push([null, null, { v: `\u062A\u0642\u062F\u064A\u0631 \u0628\u0627\u0644\u0634\u0628\u0643\u0629 (${round2(meta.cells)} \u062E\u0627\u0646\u0629): \u062D\u0641\u0631 ${round2(meta.gridCut)} \u0645\xB3 \xB7 \u0631\u062F\u0645 ${round2(meta.gridFill)} \u0645\xB3 \u2014 \u0648\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0645\u0639\u062A\u0645\u062F \u0647\u0648 \u0627\u0644\u0630\u064A \u0641\u0648\u0642\u0647 \u0628\u0637\u0631\u064A\u0642\u0629 TIN`, s: 1 }]);
+  }
   if (meta.check) {
     rows.push([null, null, { v: `\u0645\u0631\u0627\u062C\u0639\u0629 \u0627\u0644\u0631\u0642\u0645 \u0628\u0637\u0631\u064A\u0642\u0629 \u062B\u0627\u0646\u064A\u0629: ${meta.check}`, s: 1 }]);
   }

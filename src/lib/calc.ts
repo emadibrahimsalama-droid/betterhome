@@ -797,6 +797,69 @@ export function gridCalc(data) {
     };
   }
 
+  if (designMissing) {
+    // a survey with no design level anywhere: the survey itself stays live (its
+    // points, its regions, its plan) but nothing is measured, and the screen and
+    // the report say so instead of printing a volume against nothing
+    return {
+      count: survey.length,
+      sum: survey.reduce((total, point) => total + point.z, 0),
+      avg: bounds ? bounds.avgZ : 0,
+      level: NaN,
+      area: 0,
+      depth: 0,
+      cut: 0,
+      fill: 0,
+      net: 0,
+      factor,
+      buy: 0,
+      price,
+      labor,
+      cost: 0,
+      laborCost: 0,
+      total: 0,
+      survey: true,
+      points: survey,
+      bounds,
+      size,
+      design: NaN,
+      designMissing: true,
+      regionDesigns: regionDefs.map((region) => ({ name: region.name, design: region.design, surface: Boolean(region.designSurface) })),
+      cells: 0,
+      cellsOutside: 0,
+      // an empty grid: the plan and the cell table draw nothing, and no code has
+      // to cope with a missing grid object
+      grid: {
+        size,
+        boundary: clipPolys.length ? clipPolys : boundary,
+        design: NaN,
+        cols: 0,
+        rows: 0,
+        originE: 0,
+        originN: 0,
+        cells: [],
+        cutTotal: 0,
+        fillTotal: 0,
+        netTotal: 0,
+        area: 0,
+        cellsInside: 0,
+        cellsOutside: 0,
+        minGround: bounds ? bounds.minZ : 0,
+        maxGround: bounds ? bounds.maxZ : 0
+      } as GridResult,
+      minGround: bounds ? bounds.minZ : 0,
+      maxGround: bounds ? bounds.maxZ : 0,
+      tin: null,
+      regions: [],
+      bounded: false,
+      boundary,
+      boundaryArea: 0,
+      gridCut: 0,
+      gridFill: 0,
+      gridArea: 0
+    };
+  }
+
   const count = readings.length;
   const sum = readings.reduce((total, value) => total + value, 0);
   const avg = count ? sum / count : 0;
