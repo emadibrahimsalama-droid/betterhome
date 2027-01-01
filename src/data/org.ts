@@ -10,7 +10,7 @@ export interface OrgMember {
   user_id: string;
   email: string;
   username: string | null;
-  role: 'owner' | 'member';
+  role: 'owner' | 'manager' | 'member';
   job: MemberJob | null;
   created_at: string;
   disabled_at: string | null;
@@ -42,6 +42,8 @@ function client() {
 
 export interface MyAccess {
   is_owner: boolean;
+  is_manager?: boolean;
+  role?: 'owner' | 'manager' | 'member' | null;
   job: MemberJob | null;
   warehouse: boolean;
 }
@@ -58,14 +60,25 @@ export async function fetchOrgOverview(): Promise<OrgOverview> {
   return data as OrgOverview;
 }
 
-export async function createMember(username: string, password: string, job: MemberJob = 'engineer') {
+export type MemberRole = 'manager' | 'member';
+
+export async function createMember(username: string, password: string, job: MemberJob = 'engineer', role: MemberRole = 'member') {
   const { data, error } = await client().rpc('admin_create_member', {
     p_username: username,
     p_password: password,
     p_job: job,
+    p_role: role,
   });
   if (error) throw new Error(error.message || 'تعذر إنشاء الحساب');
   return data as { user_id: string; username: string; email: string; job: MemberJob };
+}
+
+// the role is the owner's to set: a manager does the work, a member does their
+// own, and neither of them can touch the team
+export async function setMemberRole(userId: string, role: MemberRole) {
+  const { data, error } = await client().rpc('admin_set_member_role', { p_user_id: userId, p_role: role });
+  if (error) throw new Error(error.message || 'تعذر تغيير الصلاحية');
+  return data;
 }
 
 export async function setMemberJob(userId: string, job: MemberJob) {
