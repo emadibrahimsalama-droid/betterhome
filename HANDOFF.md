@@ -95,3 +95,6 @@ Create a scoped personal access token in the Supabase dashboard (Account → Acc
 - Ending access: `my_org_id()` now ignores a disabled membership, so every org-scoped policy and function stops at once, and `admin_set_member_disabled` also calls `admin_force_signout` so a live token cannot outlast the decision. `my_access()` returns `is_manager` and `role`; the app shows the owner panel only to `is_owner`.
 - Rows stay attributed: `admin_delete_member(..., p_keep_projects => true)` hands the projects to the owner instead of deleting them, and reports keep their `user_id` and author.
 - Not yet exercised on screen: the owner panel needs a signed-in owner and a live database, so the role chips and the «خليه مدير» action are code-reviewed and built, not clicked.
+
+## A deleted project leaves the list (2027-01-01)
+- `listProjects` now asks for `deleted_at is null`. Until now a project moved to the bin kept sitting in the project bar: the bin is a separate query, so nothing filtered it out of the working list. Deleting a project now takes it out of the bar and leaves it in the bin for the thirty days it can be restored.

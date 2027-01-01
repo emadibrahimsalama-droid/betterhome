@@ -22,9 +22,12 @@ function client() {
 // everyone else's projects goes through the owner screen, not the switcher, so a
 // project the user cannot save never shows up as openable.
 export async function listProjects(ownerId?: string): Promise<ProjectSummary[]> {
+  // a project in the bin is not in the list: deleting it takes it out of the
+  // bar and leaves it in the bin for the thirty days it can be restored
   let query = client()
     .from('projects')
     .select('id,name,client,status,updated_at')
+    .is('deleted_at', null)
     .order('updated_at', { ascending: false });
   const mine = ownerId || (await client().auth.getUser()).data.user?.id;
   if (mine) query = query.eq('owner_id', mine);
